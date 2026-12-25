@@ -1,7 +1,8 @@
 // 《2027 跨年许愿烟花》独立网页版
-// 功能：动态年份 / 自由放花与流星雨 / 5 彩蛋 localStorage 持久化 / 10 秒三幕式烟花秀 /
-//       原创喜庆循环 BGM（独立 ♪ 开关） / 实体票根（静态首页二维码 + 朱砂印章动效） /
-//       好友拆礼物开场与署名 (?f=&h=&r=&from=&play=1) / 一键发到 X / 1080×1920 PNG / 4s GIF / 10s 带配乐视频
+// 功能：动态年份 / Safari 100dvh + visualViewport 动态防重叠布局 / 3 首随机可选新年 BGM /
+//       自由放花与流星雨 / 5 彩蛋 localStorage 持久化 / 10 秒三幕式烟花秀 /
+//       实体票根（静态首页二维码 + 朱砂印章动效） / 好友拆礼物开场与署名 (?f=&h=&r=&from=&play=1) /
+//       一键发到 X / 1080×1920 PNG / 4s GIF / 10s 带配乐视频
 
 import { createFireworksEngine, drawRoundRectPath, paintCityBackdrop } from './fireworks-core.js';
 import { GifEncoder } from './gif-encoder.js';
@@ -28,6 +29,10 @@ const btnPng = document.getElementById('btn-save-png');
 const btnGif = document.getElementById('btn-export-gif');
 const btnVideo = document.getElementById('btn-record-video');
 
+const bgmPopover = document.getElementById('bgm-popover');
+const bgmItemBtns = Array.from(bgmPopover.querySelectorAll('[data-bgm]'));
+const btnBgmMute = document.getElementById('btn-bgm-mute');
+
 const giftOverlay = document.getElementById('gift-overlay');
 const giftTitleEl = document.getElementById('gift-title');
 const giftSubEl = document.getElementById('gift-sub');
@@ -41,6 +46,7 @@ const btnShareConfirm = document.getElementById('btn-share-confirm');
 
 const audio = createWebAudio();
 const engine = createFireworksEngine(theme);
+let announcedInitialBgm = false;
 
 // 预加载静态首页二维码（方案 A：疏朗易扫，同时遮住底层摩天楼微光）
 const qrImg = new Image();
@@ -99,6 +105,59 @@ function showToast(msg, ms = 2400) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
 }
 
+function unlockWithNotice() {
+  audio.unlock();
+  if (!announcedInitialBgm && !audio.isBgmMuted()) {
+    announcedInitialBgm = true;
+    const spec = audio.getCurrentBgm();
+    if (spec && spec.name) {
+      showToast(`正在播放配乐：${spec.name}（点顶部 ♪ 可切换）`, 2800);
+    }
+  }
+}
+
+function syncBgmPopover() {
+  const curIdx = audio.getCurrentBgmIndex();
+  const muted = audio.isBgmMuted();
+  bgmItemBtns.forEach((btn) => {
+    const idx = parseInt(btn.dataset.bgm || '0', 10);
+    btn.classList.toggle('active', !muted && idx === curIdx);
+  });
+  btnBgmMute.classList.toggle('active', muted);
+  btnBgmMute.textContent = muted ? '恢复背景音乐' : '静音背景音乐';
+}
+
+function closeBgmPopover() {
+  bgmPopover.classList.add('hidden');
+}
+
+bgmItemBtns.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const idx = parseInt(btn.dataset.bgm || '0', 10);
+    const spec = audio.selectBgm(idx);
+    announcedInitialBgm = true;
+    syncBgmPopover();
+    closeBgmPopover();
+    showToast(`已切换配乐：${spec.name}`);
+  });
+});
+
+btnBgmMute.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const muted = audio.toggleBgm();
+  announcedInitialBgm = true;
+  syncBgmPopover();
+  closeBgmPopover();
+  showToast(muted ? '已静音背景音乐' : `背景音乐已开启：${audio.getCurrentBgm().name}`);
+});
+
+document.addEventListener('pointerdown', (e) => {
+  if (!bgmPopover.classList.contains('hidden') && !bgmPopover.contains(e.target) && e.target !== canvas) {
+    closeBgmPopover();
+  }
+});
+
 // 字体加载
 let font = '"WishFont", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
 if (document.fonts && typeof document.fonts.load === 'function') {
@@ -153,6 +212,21 @@ function clientToDesign(e) {
     x: (u * canvas.width - view.ox) / view.scale,
     y: (v * canvas.height - view.oy) / view.scale,
   };
+}
+
+// 精确换算 DOM #ticket-actions 顶边在设计坐标系中的 Y（彻底杜绝 Safari 地址栏伸缩导致的重叠）
+function getActionBarTopDesign() {
+  const cRect = canvas.getBoundingClientRect();
+  const vr = designRectFromViewport();
+  if (!actionsEl.classList.contains('hidden')) {
+    const aRect = actionsEl.getBoundingClientRect();
+    if (aRect.height > 10 && cRect.height > 10) {
+      const v = (aRect.top - cRect.top) / cRect.height;
+      return (v * canvas.height - view.oy) / view.scale;
+    }
+  }
+  const fallbackCssReserve = Math.max(106, actionsEl.offsetHeight || 106) + 18;
+  return vr.bottom - (fallbackCssReserve * view.dpr) / view.scale;
 }
 
 function drawFittedText(c, text, cx, cy, maxW, maxH, opts = {}) {
@@ -242,7 +316,6 @@ function drawSwapIcon(c, cx, cy, r, color) {
   c.restore();
 }
 
-// 矢量音符按钮图标（BGM 开关，静音时带斜杠）
 function drawMusicIcon(c, cx, cy, muted, color) {
   c.save();
   c.strokeStyle = color;
@@ -251,7 +324,6 @@ function drawMusicIcon(c, cx, cy, muted, color) {
   c.lineCap = 'round';
   c.lineJoin = 'round';
   if (muted) c.globalAlpha = 0.55;
-  // 八分音符
   c.beginPath();
   c.ellipse(cx - 4, cy + 7, 5, 3.8, -0.35, 0, Math.PI * 2);
   c.fill();
@@ -396,12 +468,12 @@ function getMetrics() {
   const bx = Math.max(24, vr.left + 28);
   const right = Math.min(W - 24, vr.right - 28);
   const bw = Math.max(280, right - bx);
-  const bt = Math.max(28, vr.top + 28);
-  const bb = Math.min(H - 28, vr.bottom - 28);
-  const bh = Math.max(600, bb - bt);
+  const bt = Math.max(20, vr.top + 22);
+  const bb = Math.min(H - 20, vr.bottom - 22);
+  const bh = Math.max(560, bb - bt);
   const cx = (bx + right) / 2;
 
-  const topBarY = bt + 6;
+  const topBarY = bt + 4;
   const topBarH = 74;
   const recBtnW = 140;
   const bgmSize = 54;
@@ -409,15 +481,15 @@ function getMetrics() {
   const bgmBtn = { x: recBtn.x - 10 - bgmSize, y: topBarY + 10, w: bgmSize, h: bgmSize };
   const eggInfo = { x: bx, y: topBarY, w: bgmBtn.x - 10 - bx, h: topBarH };
 
-  const showBtnH = 84;
+  const showBtnH = 82;
   const showBtnW = Math.min(460, bw - 16);
-  const showBtn = { x: cx - showBtnW / 2, y: bb - showBtnH - 10, w: showBtnW, h: showBtnH };
+  const showBtn = { x: cx - showBtnW / 2, y: bb - showBtnH - 8, w: showBtnW, h: showBtnH };
 
   const labelH = 38;
   const rowGap = 10;
   const colGap = 10;
-  const groupGap = 20;
-  const pillH = Math.min(78, Math.max(60, Math.floor(bh * 0.064)));
+  const groupGap = 18;
+  const pillH = Math.min(78, Math.max(58, Math.floor(bh * 0.062)));
   const hopeTop = showBtn.y - groupGap - (labelH + pillH * 2 + rowGap);
   const farewellTop = hopeTop - groupGap - (labelH + pillH * 2 + rowGap);
   const pillW = Math.floor((bw - colGap * 2) / 3);
@@ -437,12 +509,15 @@ function getMetrics() {
   }));
 
   const skyTop = topBarY + topBarH + 10;
-  const skyBottom = Math.max(skyTop + 160, farewellTop - 16);
+  const skyBottom = Math.max(skyTop + 150, farewellTop - 16);
+
+  // 动态将「再放一场 / 换组词」放在 DOM #ticket-actions 顶边之上 ≥ 18 设计像素处
   const cardBtnW = Math.min(238, Math.floor((bw - 20) / 2));
-  // 为底部双行导出工具条预留充足高度
-  const cardBtnY = bb - 248;
-  const replayBtn = { x: cx - cardBtnW - 10, y: cardBtnY, w: cardBtnW, h: 72 };
-  const editBtn = { x: cx + 10, y: cardBtnY, w: cardBtnW, h: 72 };
+  const cardBtnH = 68;
+  const barTopDesign = getActionBarTopDesign();
+  const cardBtnY = Math.min(bb - cardBtnH - 120, barTopDesign - 18 - cardBtnH);
+  const replayBtn = { x: cx - cardBtnW - 10, y: cardBtnY, w: cardBtnW, h: cardBtnH };
+  const editBtn = { x: cx + 10, y: cardBtnY, w: cardBtnW, h: cardBtnH };
 
   return {
     bx, bw, right, bt, bb, bh, cx,
@@ -495,7 +570,8 @@ function fireAt(p, power = 1.05, playSound = true) {
 }
 
 function startShow() {
-  audio.unlock();
+  closeBgmPopover();
+  unlockWithNotice();
   engine.clearPendingBursts();
   engine.clearFloatingTexts();
   engine.clearDawnGlow();
@@ -632,8 +708,9 @@ function tickShow(dt) {
 function drawTicketStub(c, cx, ty, tw, th, snap, sealScale = 1, sealAlpha = 0.92) {
   const pal = theme.palette;
   const tx = cx - tw / 2;
-  const notchY = ty + th * 0.71;
+  const notchY = ty + th * 0.70;
   const notchR = 14;
+  const k = Math.min(1, Math.max(0.76, th / 520));
   lastTicketRect = { x: tx, y: ty, w: tw, h: th };
 
   c.save();
@@ -669,73 +746,73 @@ function drawTicketStub(c, cx, ty, tw, th, snap, sealScale = 1, sealAlpha = 0.92
   c.textAlign = 'left';
   c.textBaseline = 'middle';
   c.fillStyle = 'rgba(242, 199, 110, 0.82)';
-  c.font = `600 18px ${font}`;
-  c.fillText(`${snap.ticketNo}  ·  ${theme.prevYearLabel} → ${theme.yearLabel}`, padL, ty + 38);
+  c.font = `600 ${Math.round(18 * k)}px ${font}`;
+  c.fillText(`${snap.ticketNo}  ·  ${theme.prevYearLabel} → ${theme.yearLabel}`, padL, ty + 36 * k);
 
   c.fillStyle = 'rgba(244, 232, 204, 0.64)';
-  c.font = `500 18px ${font}`;
-  c.fillText(`${theme.dateStamp}  ·  ${snap.yi}`, padL, ty + 68);
+  c.font = `500 ${Math.round(18 * k)}px ${font}`;
+  c.fillText(`${theme.dateStamp}  ·  ${snap.yi}`, padL, ty + 66 * k);
 
-  drawVermilionSeal(c, tx + tw - 82, ty + 96, 48, snap.stamp, font, pal.stampRed, sealScale, sealAlpha);
+  drawVermilionSeal(c, tx + tw - 82, ty + 92 * k, Math.round(46 * k), snap.stamp, font, pal.stampRed, sealScale, sealAlpha);
 
   c.fillStyle = pal.accentGoldBright;
-  drawFittedText(c, snap.cardTo, padL, ty + 120, textMaxW - 110, 34, {
-    fontSize: 26, minFontSize: 20, fontWeight: '600', textAlign: 'left', maxLines: 1,
+  drawFittedText(c, snap.cardTo, padL, ty + 116 * k, textMaxW - 110, 34 * k, {
+    fontSize: Math.round(26 * k), minFontSize: 18, fontWeight: '600', textAlign: 'left', maxLines: 1,
   });
 
   const byeLabel = `${theme.farewellPrefix} 的「${snap.farewell}」`;
   c.fillStyle = 'rgba(168, 212, 255, 0.72)';
-  c.font = `500 22px ${font}`;
+  c.font = `500 ${Math.round(22 * k)}px ${font}`;
   const byeW = Math.min(textMaxW - 110, c.measureText(byeLabel).width);
-  drawFittedText(c, byeLabel, padL, ty + 162, textMaxW - 110, 30, {
-    fontSize: 22, minFontSize: 16, textAlign: 'left', maxLines: 1,
+  drawFittedText(c, byeLabel, padL, ty + 156 * k, textMaxW - 110, 30 * k, {
+    fontSize: Math.round(22 * k), minFontSize: 15, textAlign: 'left', maxLines: 1,
   });
   c.strokeStyle = 'rgba(168, 212, 255, 0.65)';
   c.lineWidth = 1.6;
   c.beginPath();
-  c.moveTo(padL, ty + 162);
-  c.lineTo(padL + Math.max(40, byeW - 4), ty + 162);
+  c.moveTo(padL, ty + 156 * k);
+  c.lineTo(padL + Math.max(40, byeW - 4), ty + 156 * k);
   c.stroke();
 
   c.fillStyle = pal.accentGold;
-  drawFittedText(c, `${theme.hopePrefix} · ${snap.hope}`, padL, ty + 220, textMaxW - 16, 56, {
-    fontSize: 40, minFontSize: 26, fontWeight: '700', textAlign: 'left', maxLines: 1,
+  drawFittedText(c, `${theme.hopePrefix} · ${snap.hope}`, padL, ty + 212 * k, textMaxW - 16, 54 * k, {
+    fontSize: Math.round(40 * k), minFontSize: 24, fontWeight: '700', textAlign: 'left', maxLines: 1,
   });
 
-  const msgTop = ty + 264;
-  const msgH = Math.max(58, notchY - msgTop - 20);
+  const msgTop = ty + 254 * k;
+  const msgH = Math.max(52, notchY - msgTop - 16 * k);
   c.fillStyle = pal.accentGold;
-  c.fillRect(padL, msgTop + 6, 3, msgH - 12);
+  c.fillRect(padL, msgTop + 6, 3, Math.max(24, msgH - 12));
   c.fillStyle = pal.paperText;
   drawFittedText(c, snap.message, padL + 18, msgTop + msgH / 2, textMaxW - 22, msgH, {
-    fontSize: 24, minFontSize: 18, lineHeight: 1.42, textAlign: 'left', maxLines: 3,
+    fontSize: Math.round(24 * k), minFontSize: 16, lineHeight: 1.4, textAlign: 'left', maxLines: 3,
   });
 
-  // --- 下半副券：左侧场馆与彩蛋进度 + 右侧带暖白底衬的静态首页二维码 ---
+  // --- 下半副券：左侧场馆与彩蛋进度 + 右侧自适应静态首页二维码 ---
   const stubH = ty + th - notchY;
   const stubCenterY = notchY + stubH / 2;
 
   c.fillStyle = 'rgba(244, 232, 204, 0.72)';
-  c.font = `500 18px ${font}`;
-  c.fillText(theme.ticketVenue, padL, stubCenterY - 18);
+  c.font = `500 ${Math.round(18 * Math.max(0.85, k))}px ${font}`;
+  c.fillText(theme.ticketVenue, padL, stubCenterY - 18 * k);
 
   const eggCount = engine.progress.unlockedEggs.length;
   for (let i = 0; i < theme.easterEggs.length; i++) {
     const unlocked = engine.hasEgg(theme.easterEggs[i].id);
-    drawFourPointStar(c, padL + 8 + i * 24, stubCenterY + 18, 8, unlocked, unlocked ? pal.accentGold : 'rgba(242, 199, 110, 0.4)');
+    drawFourPointStar(c, padL + 8 + i * 24, stubCenterY + 18 * k, 8, unlocked, unlocked ? pal.accentGold : 'rgba(242, 199, 110, 0.4)');
   }
   c.fillStyle = pal.accentGoldBright;
-  c.font = `600 18px ${font}`;
-  c.fillText(`${eggCount}/5 彩蛋`, padL + 136, stubCenterY + 18);
+  c.font = `600 ${Math.round(18 * Math.max(0.85, k))}px ${font}`;
+  c.fillText(`${eggCount}/5 彩蛋`, padL + 136, stubCenterY + 18 * k);
 
-  // 带暖白圆角底衬的静态首页二维码（彻底遮住背后楼宇微光，确保缩略图秒扫）
-  const qrSize = 74;
-  const qrPad = 6;
+  // 动态适配副券高度，确保任何短屏下二维码都不溢出底边
+  const qrSize = Math.min(72, Math.max(54, Math.floor(stubH - 46)));
+  const qrPad = 5;
   const boxSize = qrSize + qrPad * 2;
   const qrBoxX = tx + tw - 30 - boxSize;
-  const qrBoxY = notchY + Math.max(12, (stubH - boxSize - 26) / 2);
+  const qrBoxY = notchY + Math.max(8, (stubH - boxSize - 24) / 2);
 
-  drawRoundRectPath(c, qrBoxX, qrBoxY, boxSize, boxSize, 10);
+  drawRoundRectPath(c, qrBoxX, qrBoxY, boxSize, boxSize, 9);
   c.fillStyle = 'rgba(251, 246, 234, 0.96)';
   c.fill();
   c.strokeStyle = 'rgba(242, 199, 110, 0.65)';
@@ -756,8 +833,8 @@ function drawTicketStub(c, cx, ty, tw, th, snap, sealScale = 1, sealAlpha = 0.92
 
   c.textAlign = 'right';
   c.fillStyle = 'rgba(244, 232, 204, 0.72)';
-  c.font = `500 14px ${font}`;
-  c.fillText(`扫码放你的 ${theme.yearLabel} 烟花`, tx + tw - 28, qrBoxY + boxSize + 14);
+  c.font = `500 13.5px ${font}`;
+  c.fillText(`扫码放你的 ${theme.yearLabel} 烟花`, tx + tw - 28, qrBoxY + boxSize + 13);
   c.restore();
 }
 
@@ -809,11 +886,11 @@ function render() {
     ctx.font = `600 20px ${font}`;
     ctx.fillText(`${eggCount}/5`, m.eggInfo.x + m.eggInfo.w - 16, m.eggInfo.y + 37);
 
-    // 圆形 ♪ BGM 独立开关按钮
+    // 圆形 ♪ BGM 选曲按钮
     drawRoundRectPath(ctx, m.bgmBtn.x, m.bgmBtn.y, m.bgmBtn.w, m.bgmBtn.h, m.bgmBtn.h / 2);
-    ctx.fillStyle = 'rgba(10, 16, 34, 0.72)';
+    ctx.fillStyle = bgmPopover.classList.contains('hidden') ? 'rgba(10, 16, 34, 0.72)' : 'rgba(242, 199, 110, 0.24)';
     ctx.fill();
-    ctx.strokeStyle = audio.isBgmMuted() ? 'rgba(244, 232, 204, 0.28)' : 'rgba(242, 199, 110, 0.56)';
+    ctx.strokeStyle = audio.isBgmMuted() ? 'rgba(244, 232, 204, 0.28)' : 'rgba(242, 199, 110, 0.62)';
     ctx.lineWidth = 1.4;
     ctx.stroke();
     drawMusicIcon(ctx, m.bgmBtn.x + m.bgmBtn.w / 2, m.bgmBtn.y + m.bgmBtn.h / 2, audio.isBgmMuted(), pal.accentGoldBright);
@@ -929,9 +1006,14 @@ function render() {
       ctx.fill();
     }
   } else if (mode === 'card') {
+    // 严格在顶栏与「再放一场 / 换组词」之间的可用空间内自适配高度并居中
+    const availTop = m.bt + 92;
+    const availBottom = (pureModeLeft > 0 || isRecording) ? (m.bb - 28) : (m.replayBtn.y - 20);
+    const availH = Math.max(360, availBottom - availTop);
     const tw = Math.min(520, m.bw - 8);
-    const th = Math.min(532, Math.max(460, m.bh * 0.44));
-    const ty = m.bt + Math.max(100, (m.bh - 280 - th) * 0.44);
+    const th = Math.min(524, availH);
+    const ty = availTop + (availH - th) * 0.48;
+
     let sealScale = 1;
     let sealAlpha = 0.92;
     if (cardElapsed < 0.20) {
@@ -947,7 +1029,7 @@ function render() {
     drawTicketStub(ctx, m.cx, ty, tw, th, showSnapshot, sealScale, sealAlpha);
 
     if (pureModeLeft <= 0 && !isRecording) {
-      drawRoundRectPath(ctx, m.replayBtn.x, m.replayBtn.y, m.replayBtn.w, m.replayBtn.h, 36);
+      drawRoundRectPath(ctx, m.replayBtn.x, m.replayBtn.y, m.replayBtn.w, m.replayBtn.h, 34);
       ctx.fillStyle = pal.accentGold;
       ctx.fill();
       ctx.fillStyle = pal.accentTextDark;
@@ -955,7 +1037,7 @@ function render() {
         fontSize: 26, minFontSize: 18, fontWeight: '700', maxLines: 1,
       });
 
-      drawRoundRectPath(ctx, m.editBtn.x, m.editBtn.y, m.editBtn.w, m.editBtn.h, 36);
+      drawRoundRectPath(ctx, m.editBtn.x, m.editBtn.y, m.editBtn.w, m.editBtn.h, 34);
       ctx.fillStyle = 'rgba(6, 10, 22, 0.78)';
       ctx.fill();
       ctx.strokeStyle = pal.accentGoldHairline;
@@ -973,15 +1055,21 @@ function render() {
 // 交互事件
 canvas.addEventListener('pointerdown', (e) => {
   if (!giftOverlay.classList.contains('hidden') || !shareModal.classList.contains('hidden')) return;
-  audio.unlock();
   const p = clientToDesign(e);
   const m = getMetrics();
 
   if (mode !== 'show' && (mode !== 'card' || pureModeLeft <= 0) && inRect(p, m.bgmBtn)) {
-    const muted = audio.toggleBgm();
-    showToast(muted ? '已静音背景音乐' : '背景音乐已开启');
+    unlockWithNotice();
+    syncBgmPopover();
+    bgmPopover.classList.toggle('hidden');
     return;
   }
+
+  if (!bgmPopover.classList.contains('hidden')) {
+    closeBgmPopover();
+  }
+
+  unlockWithNotice();
 
   if (mode === 'card') {
     if (pureModeLeft > 0) {
@@ -991,6 +1079,7 @@ canvas.addEventListener('pointerdown', (e) => {
     }
     if (inRect(p, m.recBtn)) {
       pureModeLeft = 5.0;
+      closeBgmPopover();
       syncActionBar();
       showToast('已进入 5 秒纯净模式，轻点屏幕恢复');
       return;
@@ -1011,6 +1100,7 @@ canvas.addEventListener('pointerdown', (e) => {
     }
     if (!inRect(p, lastTicketRect)) {
       pureModeLeft = 5.0;
+      closeBgmPopover();
       syncActionBar();
     }
     return;
@@ -1094,7 +1184,7 @@ if (openedAsGift) {
 
 btnOpenGift.addEventListener('click', () => {
   giftOverlay.classList.add('hidden');
-  audio.unlock();
+  unlockWithNotice();
   startShow();
 });
 
@@ -1104,6 +1194,7 @@ function updateSharePreview() {
 }
 
 btnCopy.addEventListener('click', () => {
+  closeBgmPopover();
   shareSenderInput.value = savedSender;
   updateSharePreview();
   shareModal.classList.remove('hidden');
@@ -1137,6 +1228,7 @@ btnShareConfirm.addEventListener('click', async () => {
 
 // 一键发到 X
 btnShareX.addEventListener('click', () => {
+  closeBgmPopover();
   const shareUrl = buildShareUrl(savedSender);
   const text = `告别 ${theme.prevYearLabel} 的「${showSnapshot.farewell}」，点亮 ${theme.yearLabel} 的「${showSnapshot.hope}」🎆 在城市天台放了一场专属跨年烟花，你也来放一场：`;
   const intent = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
@@ -1156,6 +1248,7 @@ function downloadBlob(blob, filename) {
 
 // 1080×1920 高清纪念票根 PNG 导出（带静态首页二维码）
 btnPng.addEventListener('click', () => {
+  closeBgmPopover();
   const ow = 1080;
   const oh = 1920;
   const oc = document.createElement('canvas');
@@ -1199,6 +1292,7 @@ btnPng.addEventListener('click', () => {
 // 纯 JS 快速导出 4 秒轻量 GIF（360×640 @ 10fps × 38 帧）
 btnGif.addEventListener('click', async () => {
   if (isExportingGif) return;
+  closeBgmPopover();
   isExportingGif = true;
   btnGif.disabled = true;
   btnGif.textContent = '生成中…';
@@ -1300,11 +1394,12 @@ btnGif.addEventListener('click', async () => {
 // 录制 10 秒含音效与 BGM 视频（WebM / MP4）
 btnVideo.addEventListener('click', () => {
   if (isRecording) return;
+  closeBgmPopover();
   if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
     showToast('当前浏览器不支持录制视频，请改用「导出 4 秒 GIF」');
     return;
   }
-  audio.unlock();
+  unlockWithNotice();
   const canvasStream = canvas.captureStream(30);
   const audioTracks = audio.getAudioTracks();
   const combined = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks]);
@@ -1341,9 +1436,13 @@ btnVideo.addEventListener('click', () => {
   startShow();
 });
 
-// 启动循环
+// 启动循环 & 监听 Safari 动态工具栏变化
 resize();
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', resize);
+}
 {
   const m = getMetrics();
   engine.setAmbient(true, m.cx, m.skyCenterY - 20, font);

@@ -30,6 +30,24 @@
 
   <div id="status-toast" class="status-toast" role="status" aria-live="polite"></div>
 
+  <!-- 顶部 ♪ 选曲菜单（3 首随机/可选新年配乐 + 静音） -->
+  <div id="bgm-popover" class="bgm-popover hidden" role="menu" aria-label="选择背景音乐">
+    <div class="bgm-popover-title">跨年配乐（随机首播）</div>
+    <button class="bgm-item" type="button" data-bgm="0">
+      <span class="bgm-meta"><span>灯火迎春</span><span class="bgm-desc">欢快五声 · 古筝钟琴</span></span>
+      <span class="bgm-dot"></span>
+    </button>
+    <button class="bgm-item" type="button" data-bgm="1">
+      <span class="bgm-meta"><span>天台星夜</span><span class="bgm-desc">温柔治愈 · 八音盒暖琴</span></span>
+      <span class="bgm-dot"></span>
+    </button>
+    <button class="bgm-item" type="button" data-bgm="2">
+      <span class="bgm-meta"><span>烟花盛典</span><span class="bgm-desc">热烈庆典 · 编钟欢鼓</span></span>
+      <span class="bgm-dot"></span>
+    </button>
+    <button id="btn-bgm-mute" class="bgm-item mute-btn" type="button">静音背景音乐</button>
+  </div>
+
   <!-- 好友拆礼物开场（仅 ?play=1 时显示） -->
   <div id="gift-overlay" class="overlay-backdrop hidden" role="dialog" aria-modal="true" aria-label="跨年烟花礼物">
     <div class="overlay-card">

@@ -1,7 +1,14 @@
-// 独立网页版音频播放器：支持 Web Audio Buffer 混音输出 MediaStreamDestination，便于录制带声音+BGM的 10 秒视频。
+// 独立网页版音频播放器：支持 3 首原创无缝循环新年 BGM（每次随机播 1 首 + 自由切换/静音），
+// 并经 Web Audio Buffer 混音输出 MediaStreamDestination 供「录 10 秒视频」录制完整带配乐成片。
 // 仅存在于 web-site/，绝不进入抖音小站工程 fireworks/。
 
-const TRACKS = {
+export const BGM_TRACKS = [
+  { key: 'bgm_festive', name: '灯火迎春', desc: '欢快五声 · 古筝钟琴', src: 'assets/audio/bgm_festive.mp3', vol: 0.24 },
+  { key: 'bgm_starlight', name: '天台星夜', desc: '温柔治愈 · 八音盒暖琴', src: 'assets/audio/bgm_starlight.mp3', vol: 0.26 },
+  { key: 'bgm_gala', name: '烟花盛典', desc: '热烈庆典 · 编钟欢鼓', src: 'assets/audio/bgm_gala.mp3', vol: 0.23 },
+];
+
+const SFX_TRACKS = {
   launch: { src: 'assets/audio/launch.mp3', vol: 0.48 },
   launch_whistle: { src: 'assets/audio/launch_whistle.mp3', vol: 0.42 },
   fade_pop: { src: 'assets/audio/fade_pop.mp3', vol: 0.56 },
@@ -10,26 +17,31 @@ const TRACKS = {
   crackle: { src: 'assets/audio/crackle.mp3', vol: 0.48 },
   finale: { src: 'detail/assets/audio/finale.mp3', vol: 0.82 },
   stamp_chime: { src: 'detail/assets/audio/stamp_chime.mp3', vol: 0.74 },
-  bgm_festive: { src: 'assets/audio/bgm_festive.mp3', vol: 0.24 },
 };
 
-const BGM_BASE_VOL = 0.24;
-const BGM_DUCK_VOL = 0.14;
+const BGM_DUCK_RATIO = 0.58;
 
 export function createWebAudio() {
   let ctx = null;
   let dest = null;
-  let loaded = false;
-  let loading = false;
+  let sfxLoaded = false;
+  let sfxLoading = false;
   let unlocked = false;
   let suspended = false;
   let bgmMuted = false;
+  let currentBgmIdx = Math.floor(Math.random() * BGM_TRACKS.length);
+  let activeBgmKey = '';
   let bgmSource = null;
   let bgmGain = null;
   let duckTimer = null;
   const buffers = Object.create(null);
+  const bgmLoading = Object.create(null);
   let boomToggle = 0;
   let launchToggle = 0;
+
+  function currentBgmSpec() {
+    return BGM_TRACKS[currentBgmIdx] || BGM_TRACKS[0];
+  }
 
   function ensureContext() {
     if (ctx) {
@@ -49,29 +61,26 @@ export function createWebAudio() {
     return ctx;
   }
 
-  function startBgmIfReady() {
-    if (!unlocked || suspended || bgmMuted || !ctx || !buffers.bgm_festive) return;
-    if (bgmSource) {
-      if (bgmGain) {
-        try {
-          bgmGain.gain.setTargetAtTime(BGM_BASE_VOL, ctx.currentTime, 0.08);
-        } catch (_) {}
+  async function ensureBufferLoaded(key, src) {
+    if (buffers[key]) return buffers[key];
+    if (bgmLoading[key]) return bgmLoading[key];
+    const ac = ensureContext();
+    if (!ac) return null;
+    bgmLoading[key] = (async () => {
+      try {
+        const res = await fetch(src);
+        if (!res.ok) return null;
+        const arr = await res.arrayBuffer();
+        const buf = await ac.decodeAudioData(arr);
+        buffers[key] = buf;
+        return buf;
+      } catch (_) {
+        return null;
+      } finally {
+        delete bgmLoading[key];
       }
-      return;
-    }
-    try {
-      const src = ctx.createBufferSource();
-      src.buffer = buffers.bgm_festive;
-      src.loop = true;
-      const gain = ctx.createGain();
-      gain.gain.value = BGM_BASE_VOL;
-      src.connect(gain);
-      gain.connect(ctx.destination);
-      if (dest) gain.connect(dest);
-      src.start(0);
-      bgmSource = src;
-      bgmGain = gain;
-    } catch (_) {}
+    })();
+    return bgmLoading[key];
   }
 
   function stopBgm() {
@@ -92,49 +101,86 @@ export function createWebAudio() {
       } catch (_) {}
       bgmGain = null;
     }
+    activeBgmKey = '';
+  }
+
+  async function startBgmIfReady() {
+    if (!unlocked || suspended || bgmMuted) return;
+    const spec = currentBgmSpec();
+    const ac = ensureContext();
+    if (!ac) return;
+    if (!buffers[spec.key]) {
+      await ensureBufferLoaded(spec.key, spec.src);
+    }
+    // 异步解码期间若已切换/静音/切后台，放弃播放旧曲
+    const latestSpec = currentBgmSpec();
+    if (!unlocked || suspended || bgmMuted || latestSpec.key !== spec.key || !buffers[spec.key]) return;
+    if (bgmSource && activeBgmKey === spec.key) {
+      if (bgmGain) {
+        try {
+          bgmGain.gain.setTargetAtTime(spec.vol, ac.currentTime, 0.08);
+        } catch (_) {}
+      }
+      return;
+    }
+    stopBgm();
+    try {
+      const src = ac.createBufferSource();
+      src.buffer = buffers[spec.key];
+      src.loop = true;
+      const gain = ac.createGain();
+      gain.gain.value = spec.vol;
+      src.connect(gain);
+      gain.connect(ac.destination);
+      if (dest) gain.connect(dest);
+      src.start(0);
+      bgmSource = src;
+      bgmGain = gain;
+      activeBgmKey = spec.key;
+    } catch (_) {}
   }
 
   function duckBgm(ms = 750) {
     if (!bgmGain || !ctx || bgmMuted || suspended) return;
+    const baseVol = currentBgmSpec().vol;
     try {
-      bgmGain.gain.setTargetAtTime(BGM_DUCK_VOL, ctx.currentTime, 0.04);
+      bgmGain.gain.setTargetAtTime(baseVol * BGM_DUCK_RATIO, ctx.currentTime, 0.04);
     } catch (_) {}
     if (duckTimer) clearTimeout(duckTimer);
     duckTimer = setTimeout(() => {
       duckTimer = null;
       if (bgmGain && ctx && !bgmMuted && !suspended) {
         try {
-          bgmGain.gain.setTargetAtTime(BGM_BASE_VOL, ctx.currentTime, 0.14);
+          bgmGain.gain.setTargetAtTime(currentBgmSpec().vol, ctx.currentTime, 0.14);
         } catch (_) {}
       }
     }, ms);
   }
 
   async function preload() {
-    if (loaded || loading) return;
+    if (sfxLoaded || sfxLoading) return;
     const ac = ensureContext();
     if (!ac) return;
-    loading = true;
-    await Promise.all(
-      Object.keys(TRACKS).map(async (k) => {
-        try {
-          const res = await fetch(TRACKS[k].src);
-          if (!res.ok) return;
-          const arr = await res.arrayBuffer();
-          buffers[k] = await ac.decodeAudioData(arr);
-        } catch (_) {}
-      })
-    );
-    loaded = true;
-    loading = false;
-    startBgmIfReady();
+    sfxLoading = true;
+    const activeSpec = currentBgmSpec();
+    await Promise.all([
+      ensureBufferLoaded(activeSpec.key, activeSpec.src),
+      ...Object.keys(SFX_TRACKS).map((k) => ensureBufferLoaded(k, SFX_TRACKS[k].src)),
+    ]);
+    sfxLoaded = true;
+    sfxLoading = false;
+    void startBgmIfReady();
+    // 空闲时顺手预热其余 2 首 BGM，切歌瞬开无延迟
+    BGM_TRACKS.forEach((t) => {
+      if (!buffers[t.key]) void ensureBufferLoaded(t.key, t.src);
+    });
   }
 
   function unlock() {
     unlocked = true;
     const ac = ensureContext();
     if (ac && !suspended && ac.state === 'suspended') ac.resume().catch(() => {});
-    if (loaded) startBgmIfReady();
+    if (sfxLoaded) void startBgmIfReady();
     else void preload();
   }
 
@@ -146,7 +192,7 @@ export function createWebAudio() {
       const src = ac.createBufferSource();
       src.buffer = buffers[key];
       const gain = ac.createGain();
-      gain.gain.value = Math.max(0, Math.min(1, (TRACKS[key]?.vol || 0.6) * volScale));
+      gain.gain.value = Math.max(0, Math.min(1, (SFX_TRACKS[key]?.vol || 0.6) * volScale));
       src.connect(gain);
       gain.connect(ac.destination);
       if (dest) gain.connect(dest);
@@ -165,19 +211,45 @@ export function createWebAudio() {
     play(launchToggle === 0 ? 'launch' : 'launch_whistle', volScale);
   }
 
-  function toggleBgm() {
-    bgmMuted = !bgmMuted;
+  function selectBgm(idx) {
+    const safeIdx = ((idx % BGM_TRACKS.length) + BGM_TRACKS.length) % BGM_TRACKS.length;
+    currentBgmIdx = safeIdx;
+    bgmMuted = false;
+    unlocked = true;
+    ensureContext();
+    void startBgmIfReady();
+    return currentBgmSpec();
+  }
+
+  function setBgmMuted(flag) {
+    bgmMuted = !!flag;
     if (bgmMuted) {
       stopBgm();
     } else {
-      unlock();
-      startBgmIfReady();
+      unlocked = true;
+      void startBgmIfReady();
     }
     return bgmMuted;
   }
 
+  function toggleBgm() {
+    return setBgmMuted(!bgmMuted);
+  }
+
   function isBgmMuted() {
     return bgmMuted;
+  }
+
+  function getBgmList() {
+    return BGM_TRACKS;
+  }
+
+  function getCurrentBgmIndex() {
+    return currentBgmIdx;
+  }
+
+  function getCurrentBgm() {
+    return currentBgmSpec();
   }
 
   function setSuspended(flag) {
@@ -190,7 +262,7 @@ export function createWebAudio() {
       if (ctx && ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
-      startBgmIfReady();
+      void startBgmIfReady();
     }
   }
 
@@ -205,8 +277,13 @@ export function createWebAudio() {
     play,
     playBoom,
     playLaunch,
+    selectBgm,
+    setBgmMuted,
     toggleBgm,
     isBgmMuted,
+    getBgmList,
+    getCurrentBgmIndex,
+    getCurrentBgm,
     setSuspended,
     getAudioTracks,
   };
