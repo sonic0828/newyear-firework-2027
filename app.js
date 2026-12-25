@@ -27,6 +27,7 @@ const btnCopy = document.getElementById('btn-copy-link');
 const btnShareX = document.getElementById('btn-share-x');
 const btnPng = document.getElementById('btn-save-png');
 const btnGif = document.getElementById('btn-export-gif');
+const gifBtnLabel = document.getElementById('gif-btn-label');
 const btnVideo = document.getElementById('btn-record-video');
 
 const bgmPopover = document.getElementById('bgm-popover');
@@ -225,7 +226,7 @@ function getActionBarTopDesign() {
       return (v * canvas.height - view.oy) / view.scale;
     }
   }
-  const fallbackCssReserve = Math.max(106, actionsEl.offsetHeight || 106) + 18;
+  const fallbackCssReserve = Math.max(58, actionsEl.offsetHeight || 58) + 18;
   return vr.bottom - (fallbackCssReserve * view.dpr) / view.scale;
 }
 
@@ -511,13 +512,28 @@ function getMetrics() {
   const skyTop = topBarY + topBarH + 10;
   const skyBottom = Math.max(skyTop + 150, farewellTop - 16);
 
-  // 动态将「再放一场 / 换组词」放在 DOM #ticket-actions 顶边之上 ≥ 18 设计像素处
-  const cardBtnW = Math.min(238, Math.floor((bw - 20) / 2));
-  const cardBtnH = 68;
+  // 主体组：将「票根 + 紧贴正下方的 再放一场 / 换组词」作为整体在顶栏与底部单行 Dock 之间偏上居中
   const barTopDesign = getActionBarTopDesign();
-  const cardBtnY = Math.min(bb - cardBtnH - 120, barTopDesign - 18 - cardBtnH);
-  const replayBtn = { x: cx - cardBtnW - 10, y: cardBtnY, w: cardBtnW, h: cardBtnH };
-  const editBtn = { x: cx + 10, y: cardBtnY, w: cardBtnW, h: cardBtnH };
+  const availTop = bt + 90;
+  const availBottom = (pureModeLeft > 0 || isRecording) ? (bb - 28) : (barTopDesign - 24);
+  const availH = Math.max(430, availBottom - availTop);
+
+  const tw = Math.min(520, bw - 8);
+  const cardBtnH = 64;
+  const btnGapTop = 22;
+  const cardBtnGap = 16;
+  const showCardBtns = pureModeLeft <= 0 && !isRecording;
+  const groupBtnSpace = showCardBtns ? (cardBtnH + btnGapTop) : 0;
+  const th = Math.min(516, Math.max(380, availH - groupBtnSpace - 16));
+  const totalGroupH = th + groupBtnSpace;
+  const ty = availTop + Math.max(0, (availH - totalGroupH) * 0.42);
+  const tx = cx - tw / 2;
+  const ticketRect = { x: tx, y: ty, w: tw, h: th };
+
+  const cardBtnW = Math.floor((tw - cardBtnGap) / 2);
+  const cardBtnY = ty + th + btnGapTop;
+  const replayBtn = { x: tx, y: cardBtnY, w: cardBtnW, h: cardBtnH };
+  const editBtn = { x: tx + tw - cardBtnW, y: cardBtnY, w: cardBtnW, h: cardBtnH };
 
   return {
     bx, bw, right, bt, bb, bh, cx,
@@ -525,7 +541,7 @@ function getMetrics() {
     farewellLabelY: farewellTop + 16,
     hopeLabelY: hopeTop + 16,
     farewellButtons, hopeButtons,
-    showBtn, replayBtn, editBtn,
+    showBtn, ticketRect, replayBtn, editBtn,
     skyTop, skyBottom, skyCenterY: (skyTop + skyBottom) / 2,
   };
 }
@@ -1006,13 +1022,7 @@ function render() {
       ctx.fill();
     }
   } else if (mode === 'card') {
-    // 严格在顶栏与「再放一场 / 换组词」之间的可用空间内自适配高度并居中
-    const availTop = m.bt + 92;
-    const availBottom = (pureModeLeft > 0 || isRecording) ? (m.bb - 28) : (m.replayBtn.y - 20);
-    const availH = Math.max(360, availBottom - availTop);
-    const tw = Math.min(520, m.bw - 8);
-    const th = Math.min(524, availH);
-    const ty = availTop + (availH - th) * 0.48;
+    const { x: _tx, y: ty, w: tw, h: th } = m.ticketRect;
 
     let sealScale = 1;
     let sealAlpha = 0.92;
@@ -1029,15 +1039,15 @@ function render() {
     drawTicketStub(ctx, m.cx, ty, tw, th, showSnapshot, sealScale, sealAlpha);
 
     if (pureModeLeft <= 0 && !isRecording) {
-      drawRoundRectPath(ctx, m.replayBtn.x, m.replayBtn.y, m.replayBtn.w, m.replayBtn.h, 34);
+      drawRoundRectPath(ctx, m.replayBtn.x, m.replayBtn.y, m.replayBtn.w, m.replayBtn.h, m.replayBtn.h / 2);
       ctx.fillStyle = pal.accentGold;
       ctx.fill();
       ctx.fillStyle = pal.accentTextDark;
-      drawFittedText(ctx, '再放一场', m.replayBtn.x + m.replayBtn.w / 2, m.replayBtn.y + m.replayBtn.h / 2, m.replayBtn.w - 20, 46, {
-        fontSize: 26, minFontSize: 18, fontWeight: '700', maxLines: 1,
+      drawFittedText(ctx, '再放一场', m.replayBtn.x + m.replayBtn.w / 2, m.replayBtn.y + m.replayBtn.h / 2, m.replayBtn.w - 20, 44, {
+        fontSize: 25, minFontSize: 18, fontWeight: '700', maxLines: 1,
       });
 
-      drawRoundRectPath(ctx, m.editBtn.x, m.editBtn.y, m.editBtn.w, m.editBtn.h, 34);
+      drawRoundRectPath(ctx, m.editBtn.x, m.editBtn.y, m.editBtn.w, m.editBtn.h, m.editBtn.h / 2);
       ctx.fillStyle = 'rgba(6, 10, 22, 0.78)';
       ctx.fill();
       ctx.strokeStyle = pal.accentGoldHairline;
@@ -1045,8 +1055,8 @@ function render() {
       ctx.stroke();
       ctx.fillStyle = pal.paperText;
       const rightLabel = openedAsGift ? '我也放一场回礼' : '换组词';
-      drawFittedText(ctx, rightLabel, m.editBtn.x + m.editBtn.w / 2, m.editBtn.y + m.editBtn.h / 2, m.editBtn.w - 20, 46, {
-        fontSize: openedAsGift ? 23 : 26, minFontSize: 16, fontWeight: '600', maxLines: 1,
+      drawFittedText(ctx, rightLabel, m.editBtn.x + m.editBtn.w / 2, m.editBtn.y + m.editBtn.h / 2, m.editBtn.w - 20, 44, {
+        fontSize: openedAsGift ? 22 : 25, minFontSize: 16, fontWeight: '600', maxLines: 1,
       });
     }
   }
@@ -1295,7 +1305,7 @@ btnGif.addEventListener('click', async () => {
   closeBgmPopover();
   isExportingGif = true;
   btnGif.disabled = true;
-  btnGif.textContent = '生成中…';
+  if (gifBtnLabel) gifBtnLabel.textContent = '生成中…';
   showToast('正在编码 4 秒轻量 GIF，请稍候…', 6000);
 
   await new Promise((r) => setTimeout(r, 30));
@@ -1387,7 +1397,7 @@ btnGif.addEventListener('click', async () => {
   } finally {
     isExportingGif = false;
     btnGif.disabled = false;
-    btnGif.textContent = '导出 4 秒 GIF';
+    if (gifBtnLabel) gifBtnLabel.textContent = '4s GIF';
   }
 });
 

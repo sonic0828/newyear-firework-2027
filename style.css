@@ -183,68 +183,152 @@ body {
   color: #ffd6d0;
 }
 
-/* 票根底部 6 列双行紧凑操作栏：更省纵向空间兼容 Safari 短视口 */
+/* 票根底部单行极简玻璃胶囊 Dock（左 3 图标 + 分隔线 + 右 2 导出胶囊） */
 .ticket-actions {
   position: fixed;
   left: 50%;
-  bottom: max(10px, env(safe-area-inset-bottom));
+  bottom: max(14px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  width: min(412px, calc(100vw - 20px));
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 7px;
+  width: fit-content;
+  max-width: calc(100vw - 20px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   z-index: 30;
-  padding: 7px;
-  border-radius: 15px;
+  padding: 7px 10px;
+  border-radius: 999px;
   background: rgba(6, 10, 22, 0.84);
-  border: 1px solid rgba(242, 199, 110, 0.30);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(242, 199, 110, 0.32);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.50);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-.action-btn {
+.dock-icon {
+  position: relative;
   appearance: none;
-  grid-column: span 2;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
   border: 1px solid rgba(242, 199, 110, 0.34);
-  background: rgba(16, 24, 48, 0.84);
+  background: rgba(16, 24, 48, 0.86);
   color: #fbf6ea;
-  border-radius: 10px;
-  padding: 8px 6px;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.25;
   cursor: pointer;
   transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
-  white-space: nowrap;
 }
 
-.action-btn.wide {
-  grid-column: span 3;
+.dock-icon:hover {
+  border-color: rgba(242, 199, 110, 0.76);
+  background: rgba(242, 199, 110, 0.20);
 }
 
-.action-btn:hover {
-  border-color: rgba(242, 199, 110, 0.72);
-  background: rgba(242, 199, 110, 0.18);
+.dock-icon:active {
+  transform: scale(0.94);
 }
 
-.action-btn:active {
-  transform: scale(0.96);
-}
-
-.action-btn.primary {
+.dock-icon.primary {
   background: #f2c76e;
   border-color: #ffe8b0;
   color: #160f04;
 }
 
-.action-btn.primary:hover {
+.dock-icon.primary:hover {
   background: #ffe3a3;
 }
 
-.action-btn:disabled {
+.dock-divider {
+  width: 1px;
+  height: 22px;
+  flex-shrink: 0;
+  background: rgba(242, 199, 110, 0.28);
+  margin: 0 1px;
+}
+
+.dock-pill {
+  position: relative;
+  appearance: none;
+  height: 38px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 199, 110, 0.30);
+  background: rgba(16, 24, 48, 0.80);
+  color: #fbf6ea;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+}
+
+.dock-pill:hover {
+  border-color: rgba(242, 199, 110, 0.72);
+  background: rgba(242, 199, 110, 0.18);
+}
+
+.dock-pill:active {
+  transform: scale(0.96);
+}
+
+.dock-pill:disabled,
+.dock-icon:disabled {
   opacity: 0.55;
   cursor: progress;
+}
+
+.rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff5c52;
+  box-shadow: 0 0 6px rgba(255, 92, 82, 0.75);
+  flex-shrink: 0;
+}
+
+/* 桌面端悬停提示气泡（触控端不粘滞） */
+.ticket-actions [data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%) translateY(4px);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(8, 13, 28, 0.96);
+  border: 1px solid rgba(242, 199, 110, 0.44);
+  color: #ffe8b0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.52);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  z-index: 40;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ticket-actions [data-tip]:hover::after {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+.ticket-actions [data-tip]:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 /* 好友拆礼物开场覆盖层 & 署名分享弹层 */
