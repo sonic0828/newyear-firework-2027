@@ -1,6 +1,7 @@
 // 《2027 跨年许愿烟花》独立网页版
 // 功能：动态年份 / 自由放花与流星雨 / 5 彩蛋 localStorage 持久化 / 10 秒三幕式烟花秀 /
-//       实体票根与朱砂印章动效 / URL 定制参数 (?f=&h=&r=&play=1) / 1080×1920 PNG / 4s GIF / 10s WebM/MP4
+//       原创喜庆循环 BGM（独立 ♪ 开关） / 实体票根（静态首页二维码 + 朱砂印章动效） /
+//       好友拆礼物开场与署名 (?f=&h=&r=&from=&play=1) / 一键发到 X / 1080×1920 PNG / 4s GIF / 10s 带配乐视频
 
 import { createFireworksEngine, drawRoundRectPath, paintCityBackdrop } from './fireworks-core.js';
 import { GifEncoder } from './gif-encoder.js';
@@ -11,6 +12,7 @@ const W = 720;
 const H = 1560;
 const SHOW_DURATION = 10.0;
 const STORAGE_KEY = 'newyear_firework_progress_v1';
+const SENDER_STORAGE_KEY = 'newyear_firework_sender_v1';
 const BASE_SHARE_URL = 'https://sonic0828.github.io/newyear-firework-2027/';
 
 const theme = getTheme();
@@ -21,12 +23,29 @@ const ctx = canvas.getContext('2d');
 const toastEl = document.getElementById('status-toast');
 const actionsEl = document.getElementById('ticket-actions');
 const btnCopy = document.getElementById('btn-copy-link');
+const btnShareX = document.getElementById('btn-share-x');
 const btnPng = document.getElementById('btn-save-png');
 const btnGif = document.getElementById('btn-export-gif');
 const btnVideo = document.getElementById('btn-record-video');
 
+const giftOverlay = document.getElementById('gift-overlay');
+const giftTitleEl = document.getElementById('gift-title');
+const giftSubEl = document.getElementById('gift-sub');
+const btnOpenGift = document.getElementById('btn-open-gift');
+
+const shareModal = document.getElementById('share-modal');
+const shareSenderInput = document.getElementById('share-sender-input');
+const shareUrlPreview = document.getElementById('share-url-preview');
+const btnShareCancel = document.getElementById('btn-share-cancel');
+const btnShareConfirm = document.getElementById('btn-share-confirm');
+
 const audio = createWebAudio();
 const engine = createFireworksEngine(theme);
+
+// 预加载静态首页二维码（方案 A：疏朗易扫，同时遮住底层摩天楼微光）
+const qrImg = new Image();
+qrImg.decoding = 'async';
+qrImg.src = 'assets/qr-home.png';
 
 // 读取 localStorage 彩蛋进度
 try {
@@ -41,9 +60,17 @@ function persistProgress() {
 }
 engine.setHooks({ onProgressChange: persistProgress });
 
-// 解析 URL 分享参数 (?f=0&h=0&r=0&play=1)
+// 持久化发送者署名
+let savedSender = '';
+try {
+  savedSender = String(localStorage.getItem(SENDER_STORAGE_KEY) || '').trim().slice(0, 8);
+} catch (_) {}
+shareSenderInput.value = savedSender;
+
+// 解析 URL 分享参数 (?f=0&h=0&r=0&from=Sonic&play=1)
 const params = new URLSearchParams(window.location.search);
-let autoPlayFromUrl = false;
+let openedAsGift = false;
+let giftSenderName = '';
 {
   const f = parseInt(params.get('f') || '', 10);
   const h = parseInt(params.get('h') || '', 10);
@@ -57,7 +84,11 @@ let autoPlayFromUrl = false;
   if (Number.isInteger(r) && r >= 0 && r < theme.recipients.length) {
     engine.progress.lastSelection.recipientIdx = r;
   }
-  if (params.get('play') === '1') autoPlayFromUrl = true;
+  const fromParam = String(params.get('from') || '').trim().slice(0, 8);
+  if (params.get('play') === '1') {
+    openedAsGift = true;
+    giftSenderName = fromParam;
+  }
 }
 
 let toastTimer = null;
@@ -75,6 +106,11 @@ if (document.fonts && typeof document.fonts.load === 'function') {
     font = '"WishFont", -apple-system, sans-serif';
   }).catch(() => {});
 }
+
+// 切后台自动暂停 BGM / 回前台恢复
+document.addEventListener('visibilitychange', () => {
+  audio.setSuspended(document.hidden);
+});
 
 // 离屏背景缓存
 const bgCanvas = document.createElement('canvas');
@@ -206,6 +242,36 @@ function drawSwapIcon(c, cx, cy, r, color) {
   c.restore();
 }
 
+// 矢量音符按钮图标（BGM 开关，静音时带斜杠）
+function drawMusicIcon(c, cx, cy, muted, color) {
+  c.save();
+  c.strokeStyle = color;
+  c.fillStyle = color;
+  c.lineWidth = 2.1;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  if (muted) c.globalAlpha = 0.55;
+  // 八分音符
+  c.beginPath();
+  c.ellipse(cx - 4, cy + 7, 5, 3.8, -0.35, 0, Math.PI * 2);
+  c.fill();
+  c.beginPath();
+  c.moveTo(cx + 0.5, cy + 6);
+  c.lineTo(cx + 0.5, cy - 9);
+  c.quadraticCurveTo(cx + 8, cy - 7, cx + 8, cy - 1);
+  c.stroke();
+  if (muted) {
+    c.globalAlpha = 0.9;
+    c.strokeStyle = '#ff988a';
+    c.lineWidth = 2.4;
+    c.beginPath();
+    c.moveTo(cx - 10, cy - 10);
+    c.lineTo(cx + 10, cy + 10);
+    c.stroke();
+  }
+  c.restore();
+}
+
 function traceTicketPath(c, x, y, w, h, r, notchY, notchR) {
   c.beginPath();
   c.moveTo(x + r, y);
@@ -313,6 +379,18 @@ function currentWords() {
   };
 }
 
+function buildShareUrl(senderName = savedSender) {
+  const ls = engine.progress.lastSelection;
+  const q = new URLSearchParams();
+  q.set('f', String(ls.farewellIdx));
+  q.set('h', String(ls.hopeIdx));
+  q.set('r', String(ls.recipientIdx));
+  const cleanFrom = String(senderName || '').trim().slice(0, 8);
+  if (cleanFrom) q.set('from', cleanFrom);
+  q.set('play', '1');
+  return `${BASE_SHARE_URL}?${q.toString()}`;
+}
+
 function getMetrics() {
   const vr = designRectFromViewport();
   const bx = Math.max(24, vr.left + 28);
@@ -325,9 +403,11 @@ function getMetrics() {
 
   const topBarY = bt + 6;
   const topBarH = 74;
-  const recBtnW = 152;
+  const recBtnW = 140;
+  const bgmSize = 54;
   const recBtn = { x: right - recBtnW, y: topBarY, w: recBtnW, h: topBarH };
-  const eggInfo = { x: bx, y: topBarY, w: bw - recBtnW - 14, h: topBarH };
+  const bgmBtn = { x: recBtn.x - 10 - bgmSize, y: topBarY + 10, w: bgmSize, h: bgmSize };
+  const eggInfo = { x: bx, y: topBarY, w: bgmBtn.x - 10 - bx, h: topBarH };
 
   const showBtnH = 84;
   const showBtnW = Math.min(460, bw - 16);
@@ -358,15 +438,15 @@ function getMetrics() {
 
   const skyTop = topBarY + topBarH + 10;
   const skyBottom = Math.max(skyTop + 160, farewellTop - 16);
-  const cardBtnW = Math.min(220, Math.floor((bw - 20) / 2));
-  // 留出底部独立导出工具条空间
-  const cardBtnY = bb - 188;
+  const cardBtnW = Math.min(238, Math.floor((bw - 20) / 2));
+  // 为底部双行导出工具条预留充足高度
+  const cardBtnY = bb - 248;
   const replayBtn = { x: cx - cardBtnW - 10, y: cardBtnY, w: cardBtnW, h: 72 };
   const editBtn = { x: cx + 10, y: cardBtnY, w: cardBtnW, h: 72 };
 
   return {
     bx, bw, right, bt, bb, bh, cx,
-    eggInfo, recBtn,
+    eggInfo, bgmBtn, recBtn,
     farewellLabelY: farewellTop + 16,
     hopeLabelY: hopeTop + 16,
     farewellButtons, hopeButtons,
@@ -549,10 +629,10 @@ function tickShow(dt) {
   }
 }
 
-function drawTicketStub(c, cx, ty, tw, th, snap, sealScale = 1, sealAlpha = 0.92, showUrlFooter = false) {
+function drawTicketStub(c, cx, ty, tw, th, snap, sealScale = 1, sealAlpha = 0.92) {
   const pal = theme.palette;
   const tx = cx - tw / 2;
-  const notchY = ty + th * 0.72;
+  const notchY = ty + th * 0.71;
   const notchR = 14;
   lastTicketRect = { x: tx, y: ty, w: tw, h: th };
 
@@ -562,7 +642,7 @@ function drawTicketStub(c, cx, ty, tw, th, snap, sealScale = 1, sealAlpha = 0.92
   c.fill();
 
   traceTicketPath(c, tx, ty, tw, th, 20, notchY, notchR);
-  c.fillStyle = 'rgba(9, 13, 28, 0.90)';
+  c.fillStyle = 'rgba(9, 13, 28, 0.92)';
   c.fill();
   c.strokeStyle = 'rgba(242, 199, 110, 0.74)';
   c.lineWidth = 2;
@@ -622,8 +702,8 @@ function drawTicketStub(c, cx, ty, tw, th, snap, sealScale = 1, sealAlpha = 0.92
     fontSize: 40, minFontSize: 26, fontWeight: '700', textAlign: 'left', maxLines: 1,
   });
 
-  const msgTop = ty + 266;
-  const msgH = Math.max(60, notchY - msgTop - 22);
+  const msgTop = ty + 264;
+  const msgH = Math.max(58, notchY - msgTop - 20);
   c.fillStyle = pal.accentGold;
   c.fillRect(padL, msgTop + 6, 3, msgH - 12);
   c.fillStyle = pal.paperText;
@@ -631,34 +711,53 @@ function drawTicketStub(c, cx, ty, tw, th, snap, sealScale = 1, sealAlpha = 0.92
     fontSize: 24, minFontSize: 18, lineHeight: 1.42, textAlign: 'left', maxLines: 3,
   });
 
-  const stubCenterY = notchY + (ty + th - notchY) / 2;
-  c.fillStyle = 'rgba(244, 232, 204, 0.68)';
+  // --- 下半副券：左侧场馆与彩蛋进度 + 右侧带暖白底衬的静态首页二维码 ---
+  const stubH = ty + th - notchY;
+  const stubCenterY = notchY + stubH / 2;
+
+  c.fillStyle = 'rgba(244, 232, 204, 0.72)';
   c.font = `500 18px ${font}`;
-  c.fillText(theme.ticketVenue, padL, stubCenterY - 22);
+  c.fillText(theme.ticketVenue, padL, stubCenterY - 18);
 
   const eggCount = engine.progress.unlockedEggs.length;
   for (let i = 0; i < theme.easterEggs.length; i++) {
     const unlocked = engine.hasEgg(theme.easterEggs[i].id);
-    drawFourPointStar(c, padL + 8 + i * 24, stubCenterY + 14, 8, unlocked, unlocked ? pal.accentGold : 'rgba(242, 199, 110, 0.4)');
+    drawFourPointStar(c, padL + 8 + i * 24, stubCenterY + 18, 8, unlocked, unlocked ? pal.accentGold : 'rgba(242, 199, 110, 0.4)');
   }
   c.fillStyle = pal.accentGoldBright;
   c.font = `600 18px ${font}`;
-  c.fillText(`${eggCount}/5 彩蛋`, padL + 136, stubCenterY + 14);
+  c.fillText(`${eggCount}/5 彩蛋`, padL + 136, stubCenterY + 18);
 
-  const bcX = tx + tw - 166;
-  const bcY = stubCenterY - 28;
-  c.fillStyle = 'rgba(242, 199, 110, 0.62)';
-  const widths = [3, 1, 2, 4, 1, 2, 1, 3, 2, 1, 4, 2, 1, 3, 1, 2, 3, 1, 2];
-  let curX = bcX;
-  for (let i = 0; i < widths.length; i++) {
-    c.fillRect(curX, bcY, widths[i], 30);
-    curX += widths[i] + (i % 3 === 0 ? 4 : 3);
-    if (curX > tx + tw - 32) break;
+  // 带暖白圆角底衬的静态首页二维码（彻底遮住背后楼宇微光，确保缩略图秒扫）
+  const qrSize = 74;
+  const qrPad = 6;
+  const boxSize = qrSize + qrPad * 2;
+  const qrBoxX = tx + tw - 30 - boxSize;
+  const qrBoxY = notchY + Math.max(12, (stubH - boxSize - 26) / 2);
+
+  drawRoundRectPath(c, qrBoxX, qrBoxY, boxSize, boxSize, 10);
+  c.fillStyle = 'rgba(251, 246, 234, 0.96)';
+  c.fill();
+  c.strokeStyle = 'rgba(242, 199, 110, 0.65)';
+  c.lineWidth = 1.2;
+  c.stroke();
+
+  if (qrImg.complete && qrImg.naturalWidth > 0) {
+    c.save();
+    c.imageSmoothingEnabled = false;
+    c.drawImage(qrImg, qrBoxX + qrPad, qrBoxY + qrPad, qrSize, qrSize);
+    c.restore();
+  } else {
+    c.fillStyle = '#0a1020';
+    c.textAlign = 'center';
+    c.font = `600 14px ${font}`;
+    c.fillText('QR', qrBoxX + boxSize / 2, qrBoxY + boxSize / 2);
   }
+
   c.textAlign = 'right';
-  c.fillStyle = 'rgba(244, 232, 204, 0.56)';
+  c.fillStyle = 'rgba(244, 232, 204, 0.72)';
   c.font = `500 14px ${font}`;
-  c.fillText(showUrlFooter ? 'sonic0828.github.io' : '截屏留念 · 分享专属链接', tx + tw - 32, stubCenterY + 20);
+  c.fillText(`扫码放你的 ${theme.yearLabel} 烟花`, tx + tw - 28, qrBoxY + boxSize + 14);
   c.restore();
 }
 
@@ -700,15 +799,24 @@ function render() {
     ctx.textBaseline = 'middle';
     ctx.font = `600 20px ${font}`;
     ctx.fillText('彩蛋', m.eggInfo.x + 18, m.eggInfo.y + 37);
-    const starStartX = m.eggInfo.x + 78;
+    const starStartX = m.eggInfo.x + 76;
     for (let i = 0; i < theme.easterEggs.length; i++) {
       const unlocked = engine.hasEgg(theme.easterEggs[i].id);
-      drawFourPointStar(ctx, starStartX + i * 25, m.eggInfo.y + 37, unlocked ? 9 : 8, unlocked, unlocked ? pal.accentGold : 'rgba(242, 199, 110, 0.45)');
+      drawFourPointStar(ctx, starStartX + i * 24, m.eggInfo.y + 37, unlocked ? 9 : 8, unlocked, unlocked ? pal.accentGold : 'rgba(242, 199, 110, 0.45)');
     }
     ctx.fillStyle = pal.accentGoldBright;
     ctx.textAlign = 'right';
     ctx.font = `600 20px ${font}`;
     ctx.fillText(`${eggCount}/5`, m.eggInfo.x + m.eggInfo.w - 16, m.eggInfo.y + 37);
+
+    // 圆形 ♪ BGM 独立开关按钮
+    drawRoundRectPath(ctx, m.bgmBtn.x, m.bgmBtn.y, m.bgmBtn.w, m.bgmBtn.h, m.bgmBtn.h / 2);
+    ctx.fillStyle = 'rgba(10, 16, 34, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = audio.isBgmMuted() ? 'rgba(244, 232, 204, 0.28)' : 'rgba(242, 199, 110, 0.56)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    drawMusicIcon(ctx, m.bgmBtn.x + m.bgmBtn.w / 2, m.bgmBtn.y + m.bgmBtn.h / 2, audio.isBgmMuted(), pal.accentGoldBright);
 
     drawRoundRectPath(ctx, m.recBtn.x, m.recBtn.y + 10, m.recBtn.w, 54, 27);
     ctx.fillStyle = 'rgba(10, 16, 34, 0.72)';
@@ -718,14 +826,14 @@ function render() {
     ctx.stroke();
     ctx.fillStyle = pal.paperText;
     if (mode === 'card') {
-      drawFittedText(ctx, '纯净模式', m.recBtn.x + m.recBtn.w / 2, m.recBtn.y + 37, m.recBtn.w - 20, 38, {
+      drawFittedText(ctx, '纯净模式', m.recBtn.x + m.recBtn.w / 2, m.recBtn.y + 37, m.recBtn.w - 18, 38, {
         fontSize: 22, minFontSize: 16, fontWeight: '600', maxLines: 1,
       });
     } else {
-      drawFittedText(ctx, currentRec.chip, m.recBtn.x + m.recBtn.w / 2 - 12, m.recBtn.y + 37, m.recBtn.w - 42, 38, {
+      drawFittedText(ctx, currentRec.chip, m.recBtn.x + m.recBtn.w / 2 - 12, m.recBtn.y + 37, m.recBtn.w - 40, 38, {
         fontSize: 22, minFontSize: 16, fontWeight: '600', maxLines: 1,
       });
-      drawSwapIcon(ctx, m.recBtn.x + m.recBtn.w - 26, m.recBtn.y + 37, 7.5, pal.accentGold);
+      drawSwapIcon(ctx, m.recBtn.x + m.recBtn.w - 24, m.recBtn.y + 37, 7.5, pal.accentGold);
     }
   }
 
@@ -822,8 +930,8 @@ function render() {
     }
   } else if (mode === 'card') {
     const tw = Math.min(520, m.bw - 8);
-    const th = Math.min(510, Math.max(430, m.bh * 0.44));
-    const ty = m.bt + Math.max(106, (m.bh - 220 - th) * 0.42);
+    const th = Math.min(532, Math.max(460, m.bh * 0.44));
+    const ty = m.bt + Math.max(100, (m.bh - 280 - th) * 0.44);
     let sealScale = 1;
     let sealAlpha = 0.92;
     if (cardElapsed < 0.20) {
@@ -836,7 +944,7 @@ function render() {
         : (0.94 + 0.06 * ((p - 0.68) / 0.32));
       sealAlpha = Math.min(0.92, p * 3.0);
     }
-    drawTicketStub(ctx, m.cx, ty, tw, th, showSnapshot, sealScale, sealAlpha, false);
+    drawTicketStub(ctx, m.cx, ty, tw, th, showSnapshot, sealScale, sealAlpha);
 
     if (pureModeLeft <= 0 && !isRecording) {
       drawRoundRectPath(ctx, m.replayBtn.x, m.replayBtn.y, m.replayBtn.w, m.replayBtn.h, 36);
@@ -854,8 +962,9 @@ function render() {
       ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.fillStyle = pal.paperText;
-      drawFittedText(ctx, '换组词', m.editBtn.x + m.editBtn.w / 2, m.editBtn.y + m.editBtn.h / 2, m.editBtn.w - 20, 46, {
-        fontSize: 26, minFontSize: 18, fontWeight: '600', maxLines: 1,
+      const rightLabel = openedAsGift ? '我也放一场回礼' : '换组词';
+      drawFittedText(ctx, rightLabel, m.editBtn.x + m.editBtn.w / 2, m.editBtn.y + m.editBtn.h / 2, m.editBtn.w - 20, 46, {
+        fontSize: openedAsGift ? 23 : 26, minFontSize: 16, fontWeight: '600', maxLines: 1,
       });
     }
   }
@@ -863,9 +972,17 @@ function render() {
 
 // 交互事件
 canvas.addEventListener('pointerdown', (e) => {
+  if (!giftOverlay.classList.contains('hidden') || !shareModal.classList.contains('hidden')) return;
   audio.unlock();
   const p = clientToDesign(e);
   const m = getMetrics();
+
+  if (mode !== 'show' && (mode !== 'card' || pureModeLeft <= 0) && inRect(p, m.bgmBtn)) {
+    const muted = audio.toggleBgm();
+    showToast(muted ? '已静音背景音乐' : '背景音乐已开启');
+    return;
+  }
+
   if (mode === 'card') {
     if (pureModeLeft > 0) {
       pureModeLeft = 0;
@@ -883,6 +1000,7 @@ canvas.addEventListener('pointerdown', (e) => {
       return;
     }
     if (inRect(p, m.editBtn)) {
+      openedAsGift = false;
       mode = 'free';
       pureModeLeft = 0;
       engine.setSkyDim(0);
@@ -965,16 +1083,64 @@ canvas.addEventListener('pointermove', (e) => {
   canvas.addEventListener(ev, () => { pointer = null; });
 });
 
-// 分享链接
-btnCopy.addEventListener('click', async () => {
-  const ls = engine.progress.lastSelection;
-  const url = `${BASE_SHARE_URL}?f=${ls.farewellIdx}&h=${ls.hopeIdx}&r=${ls.recipientIdx}&play=1`;
+// 好友拆礼物开场
+if (openedAsGift) {
+  const { farewell, hope } = currentWords();
+  const senderLabel = giftSenderName || '好友';
+  giftTitleEl.textContent = `${senderLabel} 送你一场 ${theme.yearLabel} 跨年烟花`;
+  giftSubEl.textContent = `告别「${farewell}」 · 点亮「${hope}」`;
+  giftOverlay.classList.remove('hidden');
+}
+
+btnOpenGift.addEventListener('click', () => {
+  giftOverlay.classList.add('hidden');
+  audio.unlock();
+  startShow();
+});
+
+// 可选署名分享弹层
+function updateSharePreview() {
+  shareUrlPreview.textContent = buildShareUrl(shareSenderInput.value);
+}
+
+btnCopy.addEventListener('click', () => {
+  shareSenderInput.value = savedSender;
+  updateSharePreview();
+  shareModal.classList.remove('hidden');
+  setTimeout(() => shareSenderInput.focus(), 60);
+});
+
+shareSenderInput.addEventListener('input', updateSharePreview);
+
+btnShareCancel.addEventListener('click', () => {
+  shareModal.classList.add('hidden');
+});
+
+shareModal.addEventListener('click', (e) => {
+  if (e.target === shareModal) shareModal.classList.add('hidden');
+});
+
+btnShareConfirm.addEventListener('click', async () => {
+  savedSender = shareSenderInput.value.trim().slice(0, 8);
+  try {
+    localStorage.setItem(SENDER_STORAGE_KEY, savedSender);
+  } catch (_) {}
+  const url = buildShareUrl(savedSender);
+  shareModal.classList.add('hidden');
   try {
     await navigator.clipboard.writeText(url);
-    showToast('已复制专属烟花链接，发给好友即可自动播放');
+    showToast(savedSender ? `已复制带署名「${savedSender}」的专属链接` : '已复制专属烟花链接，发给好友即可拆礼观看');
   } catch (_) {
     window.prompt('复制下面链接发给好友：', url);
   }
+});
+
+// 一键发到 X
+btnShareX.addEventListener('click', () => {
+  const shareUrl = buildShareUrl(savedSender);
+  const text = `告别 ${theme.prevYearLabel} 的「${showSnapshot.farewell}」，点亮 ${theme.yearLabel} 的「${showSnapshot.hope}」🎆 在城市天台放了一场专属跨年烟花，你也来放一场：`;
+  const intent = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
+  window.open(intent, '_blank', 'noopener,noreferrer');
 });
 
 function downloadBlob(blob, filename) {
@@ -988,7 +1154,7 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-// 1080×1920 高清纪念票根 PNG 导出
+// 1080×1920 高清纪念票根 PNG 导出（带静态首页二维码）
 btnPng.addEventListener('click', () => {
   const ow = 1080;
   const oh = 1920;
@@ -998,13 +1164,10 @@ btnPng.addEventListener('click', () => {
   const octx = oc.getContext('2d');
   paintCityBackdrop(octx, ow, oh, theme, true);
 
-  // 在票根上方叠加一朵绚丽静态年份烟花
   const scale = ow / W;
   octx.save();
-  octx.translate(0, 0);
-  octx.scale(scale, scale);
   const snapEng = createFireworksEngine(theme);
-  snapEng.ensureOpeningBurst(font, W / 2, 340);
+  snapEng.ensureOpeningBurst(font, W / 2, 330);
   snapEng.update(0.05);
   snapEng.renderEffects(octx, {
     font,
@@ -1013,14 +1176,14 @@ btnPng.addEventListener('click', () => {
     applyDesignTransform(c) { c.setTransform(scale, 0, 0, scale, 0, 0); },
   });
   octx.setTransform(scale, 0, 0, scale, 0, 0);
-  drawTicketStub(octx, W / 2, 540, 560, 520, showSnapshot, 1, 0.94, true);
+  drawTicketStub(octx, W / 2, 520, 560, 540, showSnapshot, 1, 0.94);
 
-  octx.fillStyle = 'rgba(244, 232, 204, 0.72)';
-  drawFittedText(octx, `告别 ${theme.prevYearLabel} · 点亮 ${theme.yearLabel}`, W / 2, 1140, 580, 44, {
+  octx.fillStyle = 'rgba(244, 232, 204, 0.76)';
+  drawFittedText(octx, `告别 ${theme.prevYearLabel} · 点亮 ${theme.yearLabel}`, W / 2, 1138, 580, 44, {
     fontSize: 30, minFontSize: 22, fontWeight: '600', maxLines: 1,
   });
-  octx.fillStyle = 'rgba(242, 199, 110, 0.56)';
-  drawFittedText(octx, BASE_SHARE_URL.replace(/^https?:\/\//, ''), W / 2, 1192, 600, 32, {
+  octx.fillStyle = 'rgba(242, 199, 110, 0.62)';
+  drawFittedText(octx, BASE_SHARE_URL.replace(/^https?:\/\//, ''), W / 2, 1190, 600, 32, {
     fontSize: 19, minFontSize: 14, maxLines: 1,
   });
   octx.restore();
@@ -1028,7 +1191,7 @@ btnPng.addEventListener('click', () => {
   oc.toBlob((blob) => {
     if (blob) {
       downloadBlob(blob, `firework-${theme.yearLabel}-${showSnapshot.hope}.png`);
-      showToast('已生成 1080×1920 纪念票根 PNG');
+      showToast('已生成 1080×1920 带码纪念票根 PNG');
     }
   }, 'image/png');
 });
@@ -1073,7 +1236,6 @@ btnGif.addEventListener('click', async () => {
     const meta = theme.hopeMeta[showSnapshot.hope] || { style: 'willow', colorKey: 'gold' };
 
     for (let f = 0; f < totalFrames; f++) {
-      const t = f * dt;
       if (f === 1) {
         gEng.setSkyDim(0.24);
         gEng.burstWord(360, 460, showSnapshot.farewell, font, 'ice', gEng.detailCap, {
@@ -1102,7 +1264,6 @@ btnGif.addEventListener('click', async () => {
       octx.drawImage(gBg, 0, 0);
       gEng.renderEffects(octx, gBridge);
       octx.setTransform(gScale, 0, 0, gScale, 0, gOy);
-      // 底部精致压印
       octx.fillStyle = 'rgba(6, 10, 22, 0.72)';
       drawRoundRectPath(octx, 84, 960, 552, 118, 22);
       octx.fill();
@@ -1132,15 +1293,15 @@ btnGif.addEventListener('click', async () => {
   } finally {
     isExportingGif = false;
     btnGif.disabled = false;
-    btnGif.textContent = '导出 GIF';
+    btnGif.textContent = '导出 4 秒 GIF';
   }
 });
 
-// 录制 10 秒含音效视频（WebM / MP4）
+// 录制 10 秒含音效与 BGM 视频（WebM / MP4）
 btnVideo.addEventListener('click', () => {
   if (isRecording) return;
   if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
-    showToast('当前浏览器不支持录制视频，请改用「导出 GIF」');
+    showToast('当前浏览器不支持录制视频，请改用「导出 4 秒 GIF」');
     return;
   }
   audio.unlock();
@@ -1159,7 +1320,7 @@ btnVideo.addEventListener('click', () => {
   try {
     recorder = mimeType ? new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 2400000 }) : new MediaRecorder(combined);
   } catch (_) {
-    showToast('录制初始化失败，请改用「导出 GIF」');
+    showToast('录制初始化失败，请改用「导出 4 秒 GIF」');
     return;
   }
   recordingChunks = [];
@@ -1176,7 +1337,7 @@ btnVideo.addEventListener('click', () => {
   };
   isRecording = true;
   recorder.start();
-  showToast('正在录制 10 秒专属烟花秀…', 3000);
+  showToast('正在录制 10 秒专属烟花秀（含背景音乐）…', 3000);
   startShow();
 });
 
@@ -1187,9 +1348,6 @@ window.addEventListener('resize', resize);
   const m = getMetrics();
   engine.setAmbient(true, m.cx, m.skyCenterY - 20, font);
   engine.ensureOpeningBurst(font, m.cx, m.skyCenterY - 20);
-}
-if (autoPlayFromUrl) {
-  setTimeout(() => startShow(), 350);
 }
 
 let lastNow = performance.now();

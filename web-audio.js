@@ -1,4 +1,4 @@
-// 独立网页版音频播放器：支持 Web Audio Buffer 混音输出 MediaStreamDestination，便于录制带声音的 10 秒视频。
+// 独立网页版音频播放器：支持 Web Audio Buffer 混音输出 MediaStreamDestination，便于录制带声音+BGM的 10 秒视频。
 // 仅存在于 web-site/，绝不进入抖音小站工程 fireworks/。
 
 const TRACKS = {
@@ -10,20 +10,30 @@ const TRACKS = {
   crackle: { src: 'assets/audio/crackle.mp3', vol: 0.48 },
   finale: { src: 'detail/assets/audio/finale.mp3', vol: 0.82 },
   stamp_chime: { src: 'detail/assets/audio/stamp_chime.mp3', vol: 0.74 },
+  bgm_festive: { src: 'assets/audio/bgm_festive.mp3', vol: 0.24 },
 };
+
+const BGM_BASE_VOL = 0.24;
+const BGM_DUCK_VOL = 0.14;
 
 export function createWebAudio() {
   let ctx = null;
   let dest = null;
   let loaded = false;
   let loading = false;
+  let unlocked = false;
+  let suspended = false;
+  let bgmMuted = false;
+  let bgmSource = null;
+  let bgmGain = null;
+  let duckTimer = null;
   const buffers = Object.create(null);
   let boomToggle = 0;
   let launchToggle = 0;
 
   function ensureContext() {
     if (ctx) {
-      if (ctx.state === 'suspended') {
+      if (!suspended && ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
       return ctx;
@@ -37,6 +47,67 @@ export function createWebAudio() {
       ctx = null;
     }
     return ctx;
+  }
+
+  function startBgmIfReady() {
+    if (!unlocked || suspended || bgmMuted || !ctx || !buffers.bgm_festive) return;
+    if (bgmSource) {
+      if (bgmGain) {
+        try {
+          bgmGain.gain.setTargetAtTime(BGM_BASE_VOL, ctx.currentTime, 0.08);
+        } catch (_) {}
+      }
+      return;
+    }
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buffers.bgm_festive;
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.value = BGM_BASE_VOL;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      if (dest) gain.connect(dest);
+      src.start(0);
+      bgmSource = src;
+      bgmGain = gain;
+    } catch (_) {}
+  }
+
+  function stopBgm() {
+    if (duckTimer) {
+      clearTimeout(duckTimer);
+      duckTimer = null;
+    }
+    if (bgmSource) {
+      try {
+        bgmSource.stop();
+        bgmSource.disconnect();
+      } catch (_) {}
+      bgmSource = null;
+    }
+    if (bgmGain) {
+      try {
+        bgmGain.disconnect();
+      } catch (_) {}
+      bgmGain = null;
+    }
+  }
+
+  function duckBgm(ms = 750) {
+    if (!bgmGain || !ctx || bgmMuted || suspended) return;
+    try {
+      bgmGain.gain.setTargetAtTime(BGM_DUCK_VOL, ctx.currentTime, 0.04);
+    } catch (_) {}
+    if (duckTimer) clearTimeout(duckTimer);
+    duckTimer = setTimeout(() => {
+      duckTimer = null;
+      if (bgmGain && ctx && !bgmMuted && !suspended) {
+        try {
+          bgmGain.gain.setTargetAtTime(BGM_BASE_VOL, ctx.currentTime, 0.14);
+        } catch (_) {}
+      }
+    }, ms);
   }
 
   async function preload() {
@@ -56,17 +127,21 @@ export function createWebAudio() {
     );
     loaded = true;
     loading = false;
+    startBgmIfReady();
   }
 
   function unlock() {
+    unlocked = true;
     const ac = ensureContext();
-    if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
-    void preload();
+    if (ac && !suspended && ac.state === 'suspended') ac.resume().catch(() => {});
+    if (loaded) startBgmIfReady();
+    else void preload();
   }
 
   function play(key, volScale = 1) {
     const ac = ensureContext();
-    if (!ac || !buffers[key]) return;
+    if (!ac || suspended || !buffers[key]) return;
+    if (key === 'finale') duckBgm(1600);
     try {
       const src = ac.createBufferSource();
       src.buffer = buffers[key];
@@ -80,6 +155,7 @@ export function createWebAudio() {
   }
 
   function playBoom(volScale = 1) {
+    duckBgm(750);
     boomToggle = (boomToggle + 1) % 2;
     play(boomToggle === 0 ? 'boom_1' : 'boom_2', volScale);
   }
@@ -87,6 +163,35 @@ export function createWebAudio() {
   function playLaunch(volScale = 1) {
     launchToggle = (launchToggle + 1) % 2;
     play(launchToggle === 0 ? 'launch' : 'launch_whistle', volScale);
+  }
+
+  function toggleBgm() {
+    bgmMuted = !bgmMuted;
+    if (bgmMuted) {
+      stopBgm();
+    } else {
+      unlock();
+      startBgmIfReady();
+    }
+    return bgmMuted;
+  }
+
+  function isBgmMuted() {
+    return bgmMuted;
+  }
+
+  function setSuspended(flag) {
+    suspended = !!flag;
+    if (suspended) {
+      if (ctx && ctx.state === 'running') {
+        ctx.suspend().catch(() => {});
+      }
+    } else if (unlocked) {
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      startBgmIfReady();
+    }
   }
 
   function getAudioTracks() {
@@ -100,6 +205,9 @@ export function createWebAudio() {
     play,
     playBoom,
     playLaunch,
+    toggleBgm,
+    isBgmMuted,
+    setSuspended,
     getAudioTracks,
   };
 }
