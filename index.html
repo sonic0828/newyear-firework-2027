@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>告别 2026，放一场 2027 许愿烟花</title>
+  <meta name="description" content="在城市天台放一场专属跨年烟花：先告别旧岁遗憾，再点亮新年心愿。支持导出纪念票根 PNG、4 秒轻量 GIF 与 10 秒烟花视频。" />
+
+  <!-- Open Graph / X Card -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="告别 2026，放一场 2027 许愿烟花" />
+  <meta property="og:description" content="点一签，先散旧岁，再燃新年。定制你的 10 秒跨年烟花秀，转发给在意的人。" />
+  <meta property="og:url" content="https://sonic0828.github.io/newyear-firework-2027/" />
+  <meta property="og:image" content="https://sonic0828.github.io/newyear-firework-2027/og-cover.png" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="告别 2026，放一场 2027 许愿烟花" />
+  <meta name="twitter:description" content="在城市天台放一场专属跨年烟花：告别旧岁，点亮新年。支持导出 GIF / 视频 / 票根海报。" />
+  <meta name="twitter:image" content="https://sonic0828.github.io/newyear-firework-2027/og-cover.png" />
+
+  <link rel="preload" href="fonts/NotoSansSC-Subset.ttf" as="font" type="font/ttf" crossorigin />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="stage-shell">
+    <canvas id="firework-canvas" aria-label="2027 跨年许愿烟花互动舞台"></canvas>
+  </main>
+
+  <div id="status-toast" class="status-toast" role="status" aria-live="polite"></div>
+
+  <div id="ticket-actions" class="ticket-actions hidden" aria-label="纪念票根操作">
+    <button id="btn-copy-link" class="action-btn" type="button">复制链接</button>
+    <button id="btn-save-png" class="action-btn primary" type="button">存票根图</button>
+    <button id="btn-export-gif" class="action-btn" type="button">导出 GIF</button>
+    <button id="btn-record-video" class="action-btn" type="button">录 10 秒</button>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
