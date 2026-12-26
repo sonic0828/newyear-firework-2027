@@ -1,0 +1,7 @@
+Firework_Simulator — Copyright © 2022 NianBroken. All rights reserved.
+https://github.com/NianBroken/Firework_Simulator/tree/2317d915c131de049e1e2e7ae791e67511985c4c/audio
+Apache License 2.0 (see LICENSE.txt). Upstream credits Firework Simulator v2 and haodong108/fireworks-2023.
+Modified for this project: lift1–3, burst1–2, burst-sm-1/2, crackle1 and crackle-sm-1
+were converted to 44.1 kHz mono, level adjusted, trimmed or retimed. The detail
+finale is a new mix of burst1 and burst2. The modified particle implementation
+in fireworks-core.js uses event-driven audio triggers.

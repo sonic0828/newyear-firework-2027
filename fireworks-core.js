@@ -547,9 +547,14 @@ export function createFireworksEngine(theme = getTheme()) {
     texts.length = 0;
   }
 
+  let soundGeneration = 0;
   function clearPendingBursts() {
+    soundGeneration++;
     pendingTimers.length = 0;
-    for (let i = 0; i < shells.length; i++) shells[i].onBurst = null;
+    for (const shell of shells) {
+      shell.onBurst = null;
+      shell.audio = null;
+    }
   }
 
   function schedule(delay, fn) {
@@ -634,7 +639,13 @@ export function createFireworksEngine(theme = getTheme()) {
   }
 
   // 宏大震撼的 9 种礼花爆裂（融合 Firework_Simulator 物理特性）
-  function burstStandard(x, y, style, colorKey, maxStars, power = 1, maxSparks = DETAIL_MAX_SPARKS) {
+  function burstStandard(x, y, style, colorKey, maxStars, power = 1, maxSparks = DETAIL_MAX_SPARKS, audio = null) {
+    // 同组粒子共享一次触发。切换场景、取消祈愿后保留视觉，丢弃旧声音。
+    const generation = soundGeneration;
+    function playTailOnce() {
+      if (audio && generation === soundGeneration) audio.playTail(style, power);
+      audio = null;
+    }
     const pal = COLOR_PALETTES[colorKey] ? colorKey : pickColor();
     const second = pal === 'gold' ? 'amber' : pal === 'red' ? 'gold' : 'white';
     const spread = (310 + 130 * power); // 大幅度提升展开半径，震撼饱满！
@@ -658,6 +669,7 @@ export function createFireworksEngine(theme = getTheme()) {
         strobe: !!opts.strobe,
         strobeFreq: 0.045 + Math.random() * 0.025,
         sparkFreq: opts.sparkFreq || 0,
+        onFirstSpark: opts.onFirstSpark || null,
         sparkTimer: Math.random() * (opts.sparkFreq || 0.08),
         sparkColor: opts.sparkColor || pal,
         sparkSpeed: opts.sparkSpeed || 32,
@@ -712,6 +724,7 @@ export function createFireworksEngine(theme = getTheme()) {
         addOneStar(a, spd, 2.75 + Math.random() * 0.7, {
           colorKey: INVISIBLE,
           sparkFreq: 0.036,
+          onFirstSpark: audio ? playTailOnce : null,
           sparkColor: pal === 'mint' ? 'mint' : 'gold',
           sparkSpeed: 30,
           sparkLife: 0.78,
@@ -739,6 +752,7 @@ export function createFireworksEngine(theme = getTheme()) {
           colorKey: pal,
           lineWidth: 3.8,
           onDeath(dead) {
+            playTailOnce();
             const start = Math.random() * PI_HALF;
             for (let k = 0; k < 4; k++) {
               const ca = start + k * PI_HALF;
@@ -773,6 +787,7 @@ export function createFireworksEngine(theme = getTheme()) {
           sparkLife: 0.36,
           lineWidth: 3.2,
           onDeath(dead) {
+            playTailOnce();
             spawnSparkBurst(dead.x, dead.y, 'gold', 8, 130, maxSparks);
           },
         });
@@ -791,6 +806,7 @@ export function createFireworksEngine(theme = getTheme()) {
           colorKey: pal,
           lineWidth: 4.0,
           onDeath(dead) {
+            playTailOnce();
             const subColor = pickColor(dead.colorKey);
             pushFlash(dead.x, dead.y, subColor, 68);
             createSphereBurst(16, (sa, sr) => {
@@ -975,7 +991,11 @@ export function createFireworksEngine(theme = getTheme()) {
 
   function launchShell(opts) {
     if (shells.length >= MAX_SHELLS) shells.shift();
+    const duration = opts.duration ?? 0.56;
+    opts.audio?.playLaunch(duration, opts.launchVolume);
     shells.push({
+      audio: opts.audio,
+      burstVolume: opts.burstVolume,
       sx: opts.startX ?? opts.tx,
       sy: opts.startY ?? 1260,
       x: opts.startX ?? opts.tx,
@@ -985,7 +1005,7 @@ export function createFireworksEngine(theme = getTheme()) {
       tx: opts.tx,
       ty: opts.ty,
       t: 0,
-      duration: opts.duration ?? 0.56,
+      duration,
       colorKey: opts.colorKey || 'gold',
       style: opts.style || 'chrysanthemum',
       word: opts.word || null,
@@ -1030,8 +1050,6 @@ export function createFireworksEngine(theme = getTheme()) {
     const launchFromY = app.safe ? Math.min(1300, app.safe.bottom + 80) : 1220;
 
     app.audio?.unlock();
-    if (app.audio?.playLaunch) app.audio.playLaunch(0.85);
-    else app.audio?.play('launch', 0.85);
     recordLaunch(wish.id, cx);
 
     // 第 1 幕：冷银蓝告别弹升空炸出「2026」并缓缓吹散
@@ -1049,17 +1067,16 @@ export function createFireworksEngine(theme = getTheme()) {
       maxStars: FEED_MAX_STARS,
       maxSparks: FEED_MAX_SPARKS,
       fontFamily: app.font,
-      onBurst() {
-        app.audio?.play('fade_pop', 0.9);
-      },
+      audio: app.audio,
+      launchVolume: 0.85,
+      burstVolume: 0.9,
     });
 
     // 第 2 幕：0.78s 后金色主礼花高清绽放「重新开始 / 暴富 / 脱单 / 上岸 / 安康 / 发光」
     // 两侧巨型礼花刻意错位至高空左右角，震撼满屏且绝不挡住中央文字！
     schedule(0.76, () => {
-      if (app.audio?.playLaunch) app.audio.playLaunch(1);
-      else app.audio?.play('launch', 1);
       launchShell({
+        audio: app.audio,
         startX: cx + 24,
         startY: launchFromY,
         tx: cx,
@@ -1072,15 +1089,14 @@ export function createFireworksEngine(theme = getTheme()) {
         maxSparks: FEED_MAX_SPARKS,
         fontFamily: app.font,
         onBurst() {
-          app.audio?.playBoom(1);
           app.vibrate?.();
           addFloatingText(wish.blessing, cx, skyBase + 132, 30, '#fff2c8', 3.6, 'blessing');
           // 空间错位伴生大烟花：绝不压在文字中间！
-          burstStandard(cx - 210, skyBase - 135, wish.style, wish.colorKey, FEED_MAX_STARS, 0.96, FEED_MAX_SPARKS);
-          burstStandard(cx + 210, skyBase - 118, 'crossette', 'gold', FEED_MAX_STARS, 0.92, FEED_MAX_SPARKS);
+          burstStandard(cx - 210, skyBase - 135, wish.style, wish.colorKey, FEED_MAX_STARS, 0.96, FEED_MAX_SPARKS, app.audio);
+          burstStandard(cx + 210, skyBase - 118, 'crossette', 'gold', FEED_MAX_STARS, 0.92, FEED_MAX_SPARKS, app.audio);
           schedule(0.32, () => {
-            app.audio?.play('crackle', 0.78);
-            burstStandard(cx + (Math.random() > 0.5 ? -160 : 160), skyBase + 68, 'willow', 'gold', FEED_MAX_STARS, 0.85, FEED_MAX_SPARKS);
+            app.audio?.playSmall(0.7);
+            burstStandard(cx + (Math.random() > 0.5 ? -160 : 160), skyBase + 68, 'willow', 'gold', FEED_MAX_STARS, 0.85, FEED_MAX_SPARKS, app.audio);
           });
           if (wish.style === 'heart') {
             unlockEgg('egg_hearts', cx);
@@ -1211,8 +1227,10 @@ export function createFireworksEngine(theme = getTheme()) {
             width: s.wordWidth || undefined,
           });
         } else {
-          burstStandard(s.tx, s.ty, s.style, s.colorKey, s.maxStars, s.power, s.maxSparks);
+          burstStandard(s.tx, s.ty, s.style, s.colorKey, s.maxStars, s.power, s.maxSparks, s.audio);
         }
+        if (s.dissolve) s.audio?.playSmall(s.burstVolume);
+        else s.audio?.playBoom(s.burstVolume, s.style);
         if (s.onBurst) s.onBurst();
       }
     }
@@ -1264,6 +1282,10 @@ export function createFireworksEngine(theme = getTheme()) {
       if (s.sparkFreq > 0) {
         s.sparkTimer -= dt;
         if (s.sparkTimer <= 0) {
+          if (s.onFirstSpark) {
+            s.onFirstSpark();
+            s.onFirstSpark = null;
+          }
           s.sparkTimer = s.sparkFreq * (0.75 + Math.random() * 0.5);
           const sa = Math.random() * PI_2;
           const ss = Math.random() * s.sparkSpeed;

@@ -1,25 +1,38 @@
 // 独立网页版音频播放器：支持 3 首原创无缝循环新年 BGM（每次随机播 1 首 + 自由切换/静音），
+// 使用 Firework_Simulator 真实烟花音效与动态平滑混音，
 // 并经 Web Audio Buffer 混音输出 MediaStreamDestination 供「录 10 秒视频」录制完整带配乐成片。
 // 仅存在于 web-site/，绝不进入抖音小站工程 fireworks/。
 
 export const BGM_TRACKS = [
-  { key: 'bgm_festive', name: '灯火迎春', desc: '欢快五声 · 古筝钟琴', src: 'assets/audio/bgm_festive.mp3', vol: 0.24 },
-  { key: 'bgm_starlight', name: '天台星夜', desc: '温柔治愈 · 八音盒暖琴', src: 'assets/audio/bgm_starlight.mp3', vol: 0.26 },
-  { key: 'bgm_gala', name: '烟花盛典', desc: '热烈庆典 · 编钟欢鼓', src: 'assets/audio/bgm_gala.mp3', vol: 0.23 },
+  { key: 'bgm_festive', name: '灯火迎春', desc: '新国风 · 民乐合奏', src: 'assets/audio/bgm_festive.mp3', vol: 0.34 },
+  { key: 'bgm_starlight', name: '天台星夜', desc: 'City Pop · 吉他律动', src: 'assets/audio/bgm_starlight.mp3', vol: 0.34 },
+  { key: 'bgm_gala', name: '烟花盛典', desc: '跨年庆典 · 铜管齐奏', src: 'assets/audio/bgm_gala.mp3', vol: 0.34 },
 ];
 
 const SFX_TRACKS = {
-  launch: { src: 'assets/audio/launch.mp3', vol: 0.48 },
-  launch_whistle: { src: 'assets/audio/launch_whistle.mp3', vol: 0.42 },
-  fade_pop: { src: 'assets/audio/fade_pop.mp3', vol: 0.56 },
-  boom_1: { src: 'assets/audio/boom_1.mp3', vol: 0.80 },
-  boom_2: { src: 'assets/audio/boom_2.mp3', vol: 0.76 },
-  crackle: { src: 'assets/audio/crackle.mp3', vol: 0.48 },
-  finale: { src: 'detail/assets/audio/finale.mp3', vol: 0.82 },
-  stamp_chime: { src: 'detail/assets/audio/stamp_chime.mp3', vol: 0.74 },
+  lift1_short: { src: 'assets/audio/lift1-short.mp3', vol: 0.81 },
+  lift2_short: { src: 'assets/audio/lift2-short.mp3', vol: 0.80 },
+  lift3_short: { src: 'assets/audio/lift3-short.mp3', vol: 0.81 },
+  lift1_long: { src: 'assets/audio/lift1-long.mp3', vol: 0.81 },
+  lift2_long: { src: 'assets/audio/lift2-long.mp3', vol: 0.80 },
+  lift3_long: { src: 'assets/audio/lift3-long.mp3', vol: 0.81 },
+  burst1: { src: 'assets/audio/burst1.mp3', vol: 0.76 },
+  burst2: { src: 'assets/audio/burst2.mp3', vol: 0.76 },
+  small1: { src: 'assets/audio/burst-sm-1.mp3', vol: 0.40 },
+  small2: { src: 'assets/audio/burst-sm-2.mp3', vol: 0.47 },
+  crackle: { src: 'assets/audio/crackle1.mp3', vol: 0.16 },
+  crackleSmall: { src: 'assets/audio/crackle-sm-1.mp3', vol: 0.20 },
+  finale: { src: 'detail/assets/audio/finale.mp3', vol: 0.80 },
+  stamp_chime: { src: 'detail/assets/audio/stamp_chime.mp3', vol: 0.35 },
 };
 
-const BGM_DUCK_RATIO = 0.58;
+// [配乐保留比例，保持毫秒数]。不同事件各自计时，弱事件不会覆盖终章。
+const DUCK = {
+  lift: [0.93, 180],
+  small: [0.90, 195],
+  burst: [0.79, 355],
+  finale: [0.60, 950],
+};
 
 export function createWebAudio() {
   let ctx = null;
@@ -34,10 +47,30 @@ export function createWebAudio() {
   let bgmSource = null;
   let bgmGain = null;
   let duckTimer = null;
+  const heldUntil = Object.create(null);
+  let mix = 1;
+  let lastMixAt = 0;
   const buffers = Object.create(null);
   const bgmLoading = Object.create(null);
-  let boomToggle = 0;
-  let launchToggle = 0;
+  const lastVariant = Object.create(null);
+  const lastPlayed = Object.create(null);
+
+  function variation(group, count) {
+    const last = lastVariant[group];
+    let n = 1 + Math.floor(Math.random() * (last ? count - 1 : count));
+    if (last && n >= last) n++;
+    lastVariant[group] = n;
+    return group + n;
+  }
+
+  function admit(group, interval) {
+    if (!unlocked || suspended) return false;
+    const now = Date.now();
+    const elapsed = now - lastPlayed[group];
+    if (elapsed >= 0 && elapsed < interval) return false;
+    lastPlayed[group] = now;
+    return true;
+  }
 
   function currentBgmSpec() {
     return BGM_TRACKS[currentBgmIdx] || BGM_TRACKS[0];
@@ -83,11 +116,17 @@ export function createWebAudio() {
     return bgmLoading[key];
   }
 
-  function stopBgm() {
-    if (duckTimer) {
+  function resetDuck() {
+    if (duckTimer !== null) {
       clearTimeout(duckTimer);
       duckTimer = null;
     }
+    for (const name of Object.keys(heldUntil)) delete heldUntil[name];
+    mix = 1;
+  }
+
+  function stopBgm() {
+    resetDuck();
     if (bgmSource) {
       try {
         bgmSource.stop();
@@ -104,6 +143,36 @@ export function createWebAudio() {
     activeBgmKey = '';
   }
 
+  function stepMix() {
+    const now = Date.now();
+    const dt = Math.max(1, now - lastMixAt);
+    lastMixAt = now;
+    let target = 1;
+    for (const name of Object.keys(heldUntil)) {
+      if (now >= heldUntil[name]) delete heldUntil[name];
+      else target = Math.min(target, DUCK[name][0]);
+    }
+    const tau = target < mix ? 30 : 180;
+    mix += (target - mix) * (1 - Math.exp(-dt / tau));
+    if (Math.abs(mix - target) < 0.001) mix = target;
+    if (bgmGain) {
+      try {
+        bgmGain.gain.value = currentBgmSpec().vol * mix;
+      } catch (_) {}
+    }
+    duckTimer = mix < 1 ? setTimeout(stepMix, 20) : null;
+  }
+
+  function duckBgm(event) {
+    if (!DUCK[event] || !bgmGain || !ctx || bgmMuted || suspended) return;
+    const now = Date.now();
+    heldUntil[event] = now + DUCK[event][1];
+    if (duckTimer === null) {
+      lastMixAt = now - 10;
+      stepMix();
+    }
+  }
+
   async function startBgmIfReady() {
     if (!unlocked || suspended || bgmMuted) return;
     const spec = currentBgmSpec();
@@ -118,7 +187,7 @@ export function createWebAudio() {
     if (bgmSource && activeBgmKey === spec.key) {
       if (bgmGain) {
         try {
-          bgmGain.gain.setTargetAtTime(spec.vol, ac.currentTime, 0.08);
+          bgmGain.gain.value = spec.vol * mix;
         } catch (_) {}
       }
       return;
@@ -129,7 +198,7 @@ export function createWebAudio() {
       src.buffer = buffers[spec.key];
       src.loop = true;
       const gain = ac.createGain();
-      gain.gain.value = spec.vol;
+      gain.gain.value = spec.vol * mix;
       src.connect(gain);
       gain.connect(ac.destination);
       if (dest) gain.connect(dest);
@@ -138,23 +207,6 @@ export function createWebAudio() {
       bgmGain = gain;
       activeBgmKey = spec.key;
     } catch (_) {}
-  }
-
-  function duckBgm(ms = 750) {
-    if (!bgmGain || !ctx || bgmMuted || suspended) return;
-    const baseVol = currentBgmSpec().vol;
-    try {
-      bgmGain.gain.setTargetAtTime(baseVol * BGM_DUCK_RATIO, ctx.currentTime, 0.04);
-    } catch (_) {}
-    if (duckTimer) clearTimeout(duckTimer);
-    duckTimer = setTimeout(() => {
-      duckTimer = null;
-      if (bgmGain && ctx && !bgmMuted && !suspended) {
-        try {
-          bgmGain.gain.setTargetAtTime(currentBgmSpec().vol, ctx.currentTime, 0.14);
-        } catch (_) {}
-      }
-    }, ms);
   }
 
   async function preload() {
@@ -187,7 +239,7 @@ export function createWebAudio() {
   function play(key, volScale = 1) {
     const ac = ensureContext();
     if (!ac || suspended || !buffers[key]) return;
-    if (key === 'finale') duckBgm(1600);
+    if (key === 'finale') duckBgm('finale');
     try {
       const src = ac.createBufferSource();
       src.buffer = buffers[key];
@@ -200,15 +252,34 @@ export function createWebAudio() {
     } catch (_) {}
   }
 
-  function playBoom(volScale = 1) {
-    duckBgm(750);
-    boomToggle = (boomToggle + 1) % 2;
-    play(boomToggle === 0 ? 'boom_1' : 'boom_2', volScale);
+  function playLaunch(duration, volScale = 1) {
+    const rapid = Date.now() - lastPlayed.lift < 250;
+    if (!admit('lift', 65)) return;
+    duckBgm('lift');
+    play(variation('lift', 3) + (duration < 0.49 ? '_short' : '_long'), volScale * (rapid ? 0.68 : 1));
   }
 
-  function playLaunch(volScale = 1) {
-    launchToggle = (launchToggle + 1) % 2;
-    play(launchToggle === 0 ? 'launch' : 'launch_whistle', volScale);
+  function playBoom(volScale = 1, style = '') {
+    const rapid = Date.now() - lastPlayed.burst < 300;
+    if (!admit('burst', 70)) return;
+    duckBgm('burst');
+    const weight = style === 'heart' ? 0.75 : style === 'ring' ? 0.9 : 1;
+    play(variation('burst', 2), weight * volScale * (rapid ? 0.72 : 1));
+  }
+
+  function playSmall(volScale = 1) {
+    if (!admit('small', 155)) return;
+    duckBgm('small');
+    play(variation('small', 2), volScale);
+  }
+
+  function playTail(style, power = 1) {
+    if (style === 'floral') return playSmall(0.8 * power);
+    if (style === 'crackle') {
+      if (admit('crackle', 440)) play('crackle', power);
+    } else if (admit('fine', 490)) {
+      play('crackleSmall', (style === 'willow' ? 0.6 : 0.94) * power);
+    }
   }
 
   function selectBgm(idx) {
@@ -255,6 +326,8 @@ export function createWebAudio() {
   function setSuspended(flag) {
     suspended = !!flag;
     if (suspended) {
+      Object.keys(lastPlayed).forEach((group) => delete lastPlayed[group]);
+      resetDuck();
       if (ctx && ctx.state === 'running') {
         ctx.suspend().catch(() => {});
       }
@@ -277,6 +350,8 @@ export function createWebAudio() {
     play,
     playBoom,
     playLaunch,
+    playSmall,
+    playTail,
     selectBgm,
     setBgmMuted,
     toggleBgm,

@@ -565,23 +565,19 @@ function fireAt(p, power = 1.05, playSound = true) {
   const colorKey = colorPool[Math.floor(Math.random() * colorPool.length)];
   const style = stylePool[Math.floor(Math.random() * stylePool.length)];
 
-  if (playSound) audio.playLaunch(0.68);
   engine.recordLaunch('web_free', tx);
   engine.launchShell({
     startX: tx + (Math.random() - 0.5) * 60,
     startY: 1320,
     tx, ty,
+    audio: playSound ? audio : null,
+    launchVolume: 0.68,
+    burstVolume: Math.min(1, 0.84 * power),
     duration: 0.44 + Math.random() * 0.14,
     colorKey, style, power,
     maxStars: engine.detailCap,
     maxSparks: engine.detailSparkCap,
     fontFamily: font,
-    onBurst() {
-      if (playSound) audio.playBoom(0.88);
-      if ((style === 'willow' || style === 'crackle') && playSound) {
-        engine.schedule(0.24, () => audio.play('crackle', 0.72));
-      }
-    },
   });
 }
 
@@ -640,14 +636,13 @@ function tickShow(dt) {
 
   if (!showFired.farewell && showTime >= 0.95) {
     showFired.farewell = true;
-    audio.playLaunch(0.88);
     engine.launchShell({
       startX: cx - 35, startY: 1320, tx: cx, ty: burstY,
+      audio, launchVolume: 0.88, burstVolume: 0.96,
       duration: 0.44, colorKey: 'ice', word: showSnapshot.farewell, dissolve: true,
       wordWidth: showSnapshot.farewell.length >= 4 ? 410 : 300,
       maxStars: engine.detailCap, maxSparks: engine.detailSparkCap, fontFamily: font,
       onBurst() {
-        audio.play('fade_pop', 0.96);
         engine.burstStandard(cx - 210, burstY - 120, 'ring', 'ice', engine.detailCap, 0.82, engine.detailSparkCap);
         engine.burstStandard(cx + 210, burstY - 110, 'strobe', 'ice', engine.detailCap, 0.78, engine.detailSparkCap);
       },
@@ -658,18 +653,17 @@ function tickShow(dt) {
     showFired.hopeMain = true;
     const meta = theme.hopeMeta[showSnapshot.hope] || { style: 'willow', colorKey: 'gold' };
     engine.setSkyDim(0);
-    audio.playLaunch(1);
     engine.recordLaunch('show_main', cx);
     engine.launchShell({
       startX: cx + 25, startY: 1320, tx: cx, ty: burstY - 8,
+      audio,
       duration: 0.48, colorKey: meta.colorKey, word: showSnapshot.hope,
       wordWidth: showSnapshot.hope.length >= 4 ? 520 : 360,
       maxStars: engine.detailCap, maxSparks: engine.detailSparkCap, fontFamily: font,
       onBurst() {
-        audio.playBoom(1);
         engine.triggerShake(5);
-        engine.burstStandard(cx - 215, burstY - 140, meta.style, 'gold', engine.detailCap, 1.08, engine.detailSparkCap);
-        engine.burstStandard(cx + 215, burstY - 125, 'floral', meta.colorKey, engine.detailCap, 1.05, engine.detailSparkCap);
+        engine.burstStandard(cx - 215, burstY - 140, meta.style, 'gold', engine.detailCap, 1.08, engine.detailSparkCap, audio);
+        engine.burstStandard(cx + 215, burstY - 125, 'floral', meta.colorKey, engine.detailCap, 1.05, engine.detailSparkCap, audio);
         engine.addFloatingText(`${theme.hopePrefix} · ${showSnapshot.hope}`, cx, burstY + 135, 30, '#ffe8a8', 2.9, 'blessing');
       },
     });
@@ -678,11 +672,11 @@ function tickShow(dt) {
   if (!showFired.hopeSide && showTime >= 4.45) {
     showFired.hopeSide = true;
     audio.playBoom(0.95);
-    engine.burstStandard(cx - 205, burstY + 60, 'crossette', 'amber', engine.detailCap, 0.98, engine.detailSparkCap);
-    engine.burstStandard(cx + 205, burstY + 55, 'crackle', 'gold', engine.detailCap, 0.98, engine.detailSparkCap);
+    engine.burstStandard(cx - 205, burstY + 60, 'crossette', 'amber', engine.detailCap, 0.98, engine.detailSparkCap, audio);
+    engine.burstStandard(cx + 205, burstY + 55, 'crackle', 'gold', engine.detailCap, 0.98, engine.detailSparkCap, audio);
     if (isDawnSpecial) {
       engine.triggerDawnGlow();
-      engine.burstStandard(cx, burstY - 145, 'willow', 'gold', engine.detailCap, 1.32, engine.detailSparkCap);
+      engine.burstStandard(cx, burstY - 145, 'willow', 'gold', engine.detailCap, 1.32, engine.detailSparkCap, audio);
       engine.unlockEgg('egg_dawn', cx);
       engine.addFloatingText(theme.dawnEggLine, cx, burstY + 195, 28, '#ffe399', 2.4, 'blessing');
     }
@@ -693,11 +687,10 @@ function tickShow(dt) {
     audio.play('finale', 1);
     engine.triggerShake(6);
     engine.burstWord(cx, burstY, theme.yearLabel, font, 'gold', engine.detailCap, { width: 450, holdDur: 2.5, totalLife: 3.4 });
-    engine.burstStandard(cx - 210, burstY - 120, 'willow', 'gold', engine.detailCap, 1.25, engine.detailSparkCap);
-    engine.burstStandard(cx + 210, burstY - 115, 'willow', 'amber', engine.detailCap, 1.25, engine.detailSparkCap);
-    engine.burstStandard(cx, burstY - 190, 'floral', 'pink', engine.detailCap, 1.15, engine.detailSparkCap);
+    engine.burstStandard(cx - 210, burstY - 120, 'willow', 'gold', engine.detailCap, 1.25, engine.detailSparkCap, audio);
+    engine.burstStandard(cx + 210, burstY - 115, 'willow', 'amber', engine.detailCap, 1.25, engine.detailSparkCap, audio);
+    engine.burstStandard(cx, burstY - 190, 'floral', 'pink', engine.detailCap, 1.15, engine.detailSparkCap, audio);
     engine.triggerMeteorShower(16);
-    engine.schedule(0.6, () => audio.play('crackle', 0.85));
   }
 
   if (showTime >= SHOW_DURATION) {
@@ -1174,7 +1167,7 @@ canvas.addEventListener('pointermove', (e) => {
     if (pointer.dist >= 220 && !engine.hasEgg('egg_meteor')) {
       engine.unlockEgg('egg_meteor', m.cx);
       engine.triggerMeteorShower(14);
-      audio.play('crackle', 0.85);
+      audio.playTail('meteor', 0.85);
     }
   }
 });
