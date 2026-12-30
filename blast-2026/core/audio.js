@@ -1,154 +1,193 @@
-// 包内 44.1 kHz 单声道 MP3 音频管理（严禁运行时 Web Audio 合成）
-// 仅保留 1 首 BGM：bgm_gala.mp3（烟花盛典铜管），复用 crackle1.mp3 强化连爆与超级球脆响层次
+// Web Audio API 低延迟音频管理（专为独立网页端 Safari/iOS/桌面浏览器优化）
+// - 预抓取 MP3 ArrayBuffer，首次用户手势时初始化 AudioContext 并后台解码为 AudioBuffer
+// - 零 HTML5 <audio> seek 阻塞、零 24ms setTimeout 音量轮询
+// - 原生 GainNode setTargetAtTime 自动闪避压限 + 并发声部上限（MAX_ACTIVE_VOICES = 14）
 
 const BGM_SRC = 'assets/audio/bgm_gala.mp3';
 const BGM_BASE_VOL = 0.30;
+const MAX_ACTIVE_VOICES = 14;
 
 const TRACKS = {
-  lift1: { src: 'assets/audio/lift1-short.mp3', slots: 1, vol: 0.72 },
-  lift2: { src: 'assets/audio/lift2-short.mp3', slots: 1, vol: 0.72 },
-  lift3: { src: 'assets/audio/lift3-short.mp3', slots: 1, vol: 0.72 },
-  burst1: { src: 'assets/audio/burst1.mp3', slots: 3, vol: 0.76 },
-  burst2: { src: 'assets/audio/burst2.mp3', slots: 3, vol: 0.76 },
-  small1: { src: 'assets/audio/burst-sm-1.mp3', slots: 2, vol: 0.42 },
-  small2: { src: 'assets/audio/burst-sm-2.mp3', slots: 2, vol: 0.46 },
-  crackle: { src: 'assets/audio/crackle1.mp3', slots: 2, vol: 0.28 },
-  crackleSmall: { src: 'assets/audio/crackle-sm-1.mp3', slots: 1, vol: 0.22 },
-  chime: { src: 'assets/audio/stamp_chime.mp3', slots: 2, vol: 0.38 },
-  finale: { src: 'assets/audio/finale.mp3', slots: 2, vol: 0.84 },
+  lift1: { src: 'assets/audio/lift1-short.mp3', vol: 0.72 },
+  lift2: { src: 'assets/audio/lift2-short.mp3', vol: 0.72 },
+  lift3: { src: 'assets/audio/lift3-short.mp3', vol: 0.72 },
+  burst1: { src: 'assets/audio/burst1.mp3', vol: 0.76 },
+  burst2: { src: 'assets/audio/burst2.mp3', vol: 0.76 },
+  small1: { src: 'assets/audio/burst-sm-1.mp3', vol: 0.42 },
+  small2: { src: 'assets/audio/burst-sm-2.mp3', vol: 0.46 },
+  crackle: { src: 'assets/audio/crackle1.mp3', vol: 0.28 },
+  crackleSmall: { src: 'assets/audio/crackle-sm-1.mp3', vol: 0.22 },
+  chime: { src: 'assets/audio/stamp_chime.mp3', vol: 0.38 },
+  finale: { src: 'assets/audio/finale.mp3', vol: 0.84 },
 };
 
-// [配乐保留比例, 持续毫秒数]
+// [配乐保留比例, 持续秒数]
 const DUCK = {
-  lift: [0.92, 160],
-  small: [0.88, 180],
-  burst: [0.76, 340],
-  finale: [0.56, 980],
+  lift: [0.92, 0.16],
+  small: [0.88, 0.18],
+  burst: [0.76, 0.34],
+  finale: [0.56, 0.98],
 };
+
+function createAudioCtx() {
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (typeof Ctor !== 'function') return null;
+  try {
+    return new Ctor();
+  } catch (_) {
+    return null;
+  }
+}
 
 export function createAudioManager() {
-  const pools = Object.create(null);
-  const cursors = Object.create(null);
+  const rawBuffers = Object.create(null);
+  const decodedBuffers = Object.create(null);
+  const decodingKeys = new Set();
   const lastVariant = Object.create(null);
   const lastPlayed = Object.create(null);
-  const heldUntil = Object.create(null);
 
-  let bgmEl = null;
-  let bgmPlaying = false;
-  let bgmRev = 0;
-  let mix = 1;
-  let lastMixAt = 0;
-  let duckTimer = null;
+  let audioCtx = null;
+  let bgmGain = null;
+  let bgmSource = null;
+  let bgmWantPlay = false;
   let unlocked = false;
   let paused = false;
+  let activeVoices = 0;
+  let prefetchStarted = false;
+  let duckRestoreTimer = null;
 
-  function ensureBgm() {
-    if (bgmEl) return bgmEl;
-    try {
-      const a = new Audio();
-      a.src = BGM_SRC;
-      a.loop = true;
-      a.volume = BGM_BASE_VOL;
-      bgmEl = a;
-    } catch (_) {
-      bgmEl = null;
-    }
-    return bgmEl;
+  function fetchRaw(key, src) {
+    if (rawBuffers[key] || typeof fetch !== 'function') return;
+    fetch(src)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((buf) => {
+        if (!buf) return;
+        rawBuffers[key] = buf;
+        if (audioCtx) decodeKey(key);
+      })
+      .catch(() => {});
   }
 
-  function initTrack(key, spec) {
-    if (pools[key]) return;
-    const list = [];
-    try {
-      for (let i = 0; i < spec.slots; i++) {
-        const a = new Audio();
-        a.src = spec.src;
-        a.volume = spec.vol;
-        list.push(a);
-      }
-      pools[key] = { list, baseVol: spec.vol };
-      cursors[key] = 0;
-    } catch (_) {
-      pools[key] = null;
-    }
-  }
-
-  function ensureSfx() {
+  function startPrefetch() {
+    if (prefetchStarted) return;
+    prefetchStarted = true;
+    fetchRaw('bgm', BGM_SRC);
     const keys = Object.keys(TRACKS);
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
-      initTrack(k, TRACKS[k]);
+      fetchRaw(k, TRACKS[k].src);
+    }
+  }
+
+  function decodeKey(key) {
+    if (!audioCtx || decodedBuffers[key] || decodingKeys.has(key)) return;
+    const raw = rawBuffers[key];
+    if (!raw) return;
+    decodingKeys.add(key);
+    let copy;
+    try {
+      copy = raw.slice(0);
+    } catch (_) {
+      decodingKeys.delete(key);
+      return;
+    }
+    const onOk = (audioBuf) => {
+      decodingKeys.delete(key);
+      decodedBuffers[key] = audioBuf;
+      if (key === 'bgm' && bgmWantPlay && !paused) startBgmSource();
+    };
+    const onErr = () => {
+      decodingKeys.delete(key);
+    };
+    try {
+      const p = audioCtx.decodeAudioData(copy, onOk, onErr);
+      if (p && typeof p.then === 'function') p.then(onOk, onErr);
+    } catch (_) {
+      decodingKeys.delete(key);
+    }
+  }
+
+  function decodeAllReady() {
+    const keys = Object.keys(rawBuffers);
+    for (let i = 0; i < keys.length; i++) decodeKey(keys[i]);
+  }
+
+  function ensureContext() {
+    if (audioCtx) return audioCtx;
+    audioCtx = createAudioCtx();
+    if (!audioCtx) return null;
+    try {
+      bgmGain = audioCtx.createGain();
+      bgmGain.gain.value = BGM_BASE_VOL;
+      bgmGain.connect(audioCtx.destination);
+    } catch (_) {
+      bgmGain = null;
+    }
+    decodeAllReady();
+    return audioCtx;
+  }
+
+  function resumeContext() {
+    if (!audioCtx) return;
+    const st = audioCtx.state;
+    if (st === 'suspended' || st === 'interrupted') {
+      try {
+        const p = audioCtx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+  }
+
+  function startBgmSource() {
+    if (!audioCtx || !bgmGain || paused || bgmSource) return;
+    const buf = decodedBuffers.bgm;
+    if (!buf) {
+      decodeKey('bgm');
+      return;
+    }
+    try {
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(bgmGain);
+      src.onended = () => {
+        if (bgmSource === src) bgmSource = null;
+        try {
+          src.disconnect();
+        } catch (_) {}
+      };
+      src.start(0);
+      bgmSource = src;
+    } catch (_) {
+      bgmSource = null;
     }
   }
 
   function tryStartBgm() {
-    if (paused) return;
-    const el = ensureBgm();
-    if (!el) return;
-    if (bgmPlaying && !el.paused) return;
-    const token = ++bgmRev;
-    bgmPlaying = true;
-    try {
-      el.volume = Math.max(0, Math.min(1, BGM_BASE_VOL * mix));
-      const p = el.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
-          if (token === bgmRev) bgmPlaying = false;
-        });
-      }
-    } catch (_) {
-      if (token === bgmRev) bgmPlaying = false;
-    }
-  }
-
-  function stopBgm() {
-    bgmRev += 1;
-    bgmPlaying = false;
-    if (duckTimer !== null) {
-      clearTimeout(duckTimer);
-      duckTimer = null;
-    }
-    const heldKeys = Object.keys(heldUntil);
-    for (let i = 0; i < heldKeys.length; i++) delete heldUntil[heldKeys[i]];
-    mix = 1;
-    if (bgmEl) {
-      try {
-        bgmEl.pause();
-      } catch (_) {}
-    }
-  }
-
-  function stepMix() {
-    const now = Date.now();
-    const dt = Math.max(1, now - lastMixAt);
-    lastMixAt = now;
-    let target = 1;
-    const heldKeys = Object.keys(heldUntil);
-    for (let i = 0; i < heldKeys.length; i++) {
-      const name = heldKeys[i];
-      if (now >= heldUntil[name]) delete heldUntil[name];
-      else target = Math.min(target, DUCK[name][0]);
-    }
-    const tau = target < mix ? 30 : 180;
-    mix += (target - mix) * (1 - Math.exp(-dt / tau));
-    if (Math.abs(mix - target) < 0.002) mix = target;
-    if (bgmEl) {
-      try {
-        bgmEl.volume = Math.max(0, Math.min(1, BGM_BASE_VOL * mix));
-      } catch (_) {}
-    }
-    duckTimer = mix < 1 ? setTimeout(stepMix, 24) : null;
+    startPrefetch();
+    bgmWantPlay = true;
+    if (paused || !unlocked) return;
+    const ctx = ensureContext();
+    if (!ctx) return;
+    resumeContext();
+    startBgmSource();
   }
 
   function duckBgm(event) {
-    if (paused || !bgmPlaying) return;
+    if (paused || !audioCtx || !bgmGain || !bgmSource) return;
     const spec = DUCK[event];
     if (!spec) return;
-    const now = Date.now();
-    heldUntil[event] = now + spec[1];
-    if (duckTimer === null) {
-      lastMixAt = now - 10;
-      stepMix();
+    const [ratio, holdSec] = spec;
+    const now = audioCtx.currentTime;
+    const g = bgmGain.gain;
+    try {
+      g.cancelScheduledValues(now);
+      g.setTargetAtTime(BGM_BASE_VOL * ratio, now, 0.03);
+      g.setTargetAtTime(BGM_BASE_VOL, now + holdSec, 0.18);
+    } catch (_) {}
+    if (duckRestoreTimer !== null) {
+      clearTimeout(duckRestoreTimer);
+      duckRestoreTimer = null;
     }
   }
 
@@ -169,32 +208,42 @@ export function createAudioManager() {
     return true;
   }
 
-  function playRaw(key, volScale = 1) {
-    if (!unlocked || paused) return;
+  function playRaw(key, volScale = 1, delaySec = 0) {
+    if (!unlocked || paused || activeVoices >= MAX_ACTIVE_VOICES) return;
     const spec = TRACKS[key];
-    if (!spec) return;
-    if (!pools[key]) initTrack(key, spec);
-    const pool = pools[key];
-    if (!pool || !pool.list.length) return;
-    const idx = cursors[key] % pool.list.length;
-    cursors[key] = idx + 1;
-    const el = pool.list[idx];
+    if (!spec || !audioCtx) return;
+    const buf = decodedBuffers[key];
+    if (!buf) {
+      decodeKey(key);
+      return;
+    }
     try {
-      el.volume = Math.max(0, Math.min(1, pool.baseVol * volScale));
-      try {
-        el.currentTime = 0;
-      } catch (_) {}
-      const p = el.play();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
+      const src = audioCtx.createBufferSource();
+      const gain = audioCtx.createGain();
+      src.buffer = buf;
+      gain.gain.value = Math.max(0, Math.min(1, spec.vol * volScale));
+      src.connect(gain);
+      gain.connect(audioCtx.destination);
+      activeVoices += 1;
+      src.onended = () => {
+        activeVoices = Math.max(0, activeVoices - 1);
+        try {
+          src.disconnect();
+          gain.disconnect();
+        } catch (_) {}
+      };
+      const startAt = delaySec > 0 ? audioCtx.currentTime + delaySec : 0;
+      src.start(startAt);
     } catch (_) {}
   }
 
   function unlock() {
-    if (!unlocked) {
-      unlocked = true;
-      ensureSfx();
-    }
-    tryStartBgm();
+    startPrefetch();
+    unlocked = true;
+    const ctx = ensureContext();
+    if (!ctx) return;
+    resumeContext();
+    if (bgmWantPlay && !paused) startBgmSource();
   }
 
   function playLaunch(volScale = 0.85) {
@@ -209,17 +258,12 @@ export function createAudioManager() {
     duckBgm('burst');
     const boost = Math.min(1.15, 1 + Math.max(0, combo - 1) * 0.03);
     playRaw(variation('burst', 2), Math.min(1.0, volScale * boost * (rapid ? 0.76 : 1)));
-    // 连爆 3 次以上复用包内 crackle1.mp3 叠加更脆的尾响
     if (combo >= 3) {
       if (admit('crackleHeavy', 360)) {
-        setTimeout(() => {
-          if (!paused && unlocked) playRaw('crackle', Math.min(1.0, 0.85 * volScale));
-        }, 120);
+        playRaw('crackle', Math.min(1.0, 0.85 * volScale), 0.12);
       }
     } else if (admit('crackle', 420)) {
-      setTimeout(() => {
-        if (!paused && unlocked) playRaw('crackleSmall', 0.85 * volScale);
-      }, 145);
+      playRaw('crackleSmall', 0.85 * volScale, 0.145);
     }
   }
 
@@ -227,12 +271,8 @@ export function createAudioManager() {
     if (!unlocked || paused) return;
     duckBgm('finale');
     playRaw(variation('burst', 2), 1.0);
-    setTimeout(() => {
-      if (!paused && unlocked) {
-        playRaw('crackle', 1.0);
-        playRaw('chime', 1.0);
-      }
-    }, 115);
+    playRaw('crackle', 1.0, 0.115);
+    playRaw('chime', 1.0, 0.115);
   }
 
   function playSmall(volScale = 0.9) {
@@ -251,32 +291,34 @@ export function createAudioManager() {
     if (!unlocked || paused) return;
     duckBgm('finale');
     playRaw('finale', 1);
-    setTimeout(() => {
-      if (!paused && unlocked) playRaw('crackle', 0.95);
-    }, 220);
+    playRaw('crackle', 0.95, 0.22);
   }
 
   function pauseAll() {
     paused = true;
     const lpKeys = Object.keys(lastPlayed);
     for (let i = 0; i < lpKeys.length; i++) delete lastPlayed[lpKeys[i]];
-    stopBgm();
-    const pKeys = Object.keys(pools);
-    for (let i = 0; i < pKeys.length; i++) {
-      const pool = pools[pKeys[i]];
-      if (!pool) continue;
-      for (let j = 0; j < pool.list.length; j++) {
-        try {
-          pool.list[j].pause();
-        } catch (_) {}
-      }
+    if (duckRestoreTimer !== null) {
+      clearTimeout(duckRestoreTimer);
+      duckRestoreTimer = null;
+    }
+    if (audioCtx && audioCtx.state === 'running') {
+      try {
+        const p = audioCtx.suspend();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
     }
   }
 
   function resumeAll() {
     paused = false;
-    tryStartBgm();
+    if (!unlocked || !audioCtx) return;
+    resumeContext();
+    if (bgmWantPlay) startBgmSource();
   }
+
+  // 页面加载即后台预抓取 MP3 二进制，降低首次点击到出声的延迟
+  startPrefetch();
 
   return {
     unlock,

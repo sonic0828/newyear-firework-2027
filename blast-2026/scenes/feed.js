@@ -4,7 +4,7 @@
 //   - 复活延至 0.78s，确保 0.9s 金色祝福大字与新球不重叠打架
 //   - 顶部计数胶囊随引爆轻微弹性跳动与金边闪光
 
-import { drawRoundRectPath, drawWorryOrb, paintCityBackdrop } from '../core/fireworks.js';
+import { drawRoundRectPath, drawWorryOrb, paintCityBackdrop } from '../core/fireworks.js?v=2';
 import { pickRandomWorry, WORRY_ITEMS } from '../core/worries.js';
 
 const TAP_SLOP = 22;

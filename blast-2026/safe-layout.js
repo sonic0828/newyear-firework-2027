@@ -345,6 +345,9 @@ function wrapTextLines(ctx, text, maxWidth, maxLines) {
   return lines;
 }
 
+const TEXT_MEASURE_CACHE_MAX = 160;
+const textMeasureCache = new Map();
+
 // 无变形文字绘制：优先原字号单行或折行排布，仍超宽/超高时等比缩小字号至 minFontSize；
 // 不向 fillText 传 maxWidth，避免字形被横向压缩变形。
 // 默认按传入的中心点 (cx, cy) 居中对齐绘制（可通过 options.textAlign / options.textBaseline 覆盖），
@@ -371,28 +374,38 @@ export function drawFittedText(ctx, text, cx, cy, maxWidth, maxHeight, options =
       return { fontSize, lines: [str] };
     }
 
-    let chosenSize = fontSize;
-    let chosenLines = [str];
-    for (let size = fontSize; size >= minFontSize; size -= 1) {
-      ctx.font = `${fontWeight}${size}px ${fontFamily}`;
-      const lines = wrapTextLines(ctx, str, availW, maxLines);
-      const totalH = lines.length * size * lineHeightRatio;
-      let widest = 0;
-      for (let i = 0; i < lines.length; i++) {
-        widest = Math.max(widest, ctx.measureText(lines[i]).width);
+    const cacheKey = `${fontFamily}|${fontWeight}|${fontSize}|${minFontSize}|${lineHeightRatio}|${maxLines}|${Math.round(availW)}|${Math.round(availH)}|${str}`;
+    let layout = textMeasureCache.get(cacheKey);
+    if (!layout) {
+      let chosenSize = fontSize;
+      let chosenLines = [str];
+      for (let size = fontSize; size >= minFontSize; size -= 1) {
+        ctx.font = `${fontWeight}${size}px ${fontFamily}`;
+        const lines = wrapTextLines(ctx, str, availW, maxLines);
+        const totalH = lines.length * size * lineHeightRatio;
+        let widest = 0;
+        for (let i = 0; i < lines.length; i++) {
+          widest = Math.max(widest, ctx.measureText(lines[i]).width);
+        }
+        chosenSize = size;
+        chosenLines = lines;
+        if (widest <= availW + 0.5 && totalH <= availH + 0.5) break;
       }
-      chosenSize = size;
-      chosenLines = lines;
-      if (widest <= availW + 0.5 && totalH <= availH + 0.5) break;
+      layout = { fontSize: chosenSize, lines: chosenLines };
+      if (textMeasureCache.size >= TEXT_MEASURE_CACHE_MAX) {
+        const oldestKey = textMeasureCache.keys().next().value;
+        textMeasureCache.delete(oldestKey);
+      }
+      textMeasureCache.set(cacheKey, layout);
     }
 
-    ctx.font = `${fontWeight}${chosenSize}px ${fontFamily}`;
-    const step = chosenSize * lineHeightRatio;
-    const startY = cy - ((chosenLines.length - 1) * step) / 2;
-    for (let i = 0; i < chosenLines.length; i++) {
-      ctx.fillText(chosenLines[i], cx, startY + i * step);
+    ctx.font = `${fontWeight}${layout.fontSize}px ${fontFamily}`;
+    const step = layout.fontSize * lineHeightRatio;
+    const startY = cy - ((layout.lines.length - 1) * step) / 2;
+    for (let i = 0; i < layout.lines.length; i++) {
+      ctx.fillText(layout.lines[i], cx, startY + i * step);
     }
-    return { fontSize: chosenSize, lines: chosenLines };
+    return layout;
   } finally {
     if (prevAlign !== undefined) ctx.textAlign = prevAlign;
     if (prevBaseline !== undefined) ctx.textBaseline = prevBaseline;

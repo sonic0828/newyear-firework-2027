@@ -40,6 +40,8 @@ const MAX_SHARDS = 36;
 
 const ATLAS_CELL = 64;
 const ORB_CELL = 128;
+const TRAIL_SCALE = 0.5;
+const TEXT_SPRITE_DPR = 2;
 
 const SPRITE_CACHE = {
   atlas: null,
@@ -48,6 +50,102 @@ const SPRITE_CACHE = {
   flash: Object.create(null),
   ready: false,
 };
+
+// 离屏预烘焙中文描边贴图（彻底消除 Safari 每帧 CoreText strokeText / 字形缓存抖动）
+const TEXT_CACHE = {
+  font: '',
+  orb: Object.create(null),
+  bless: Object.create(null),
+};
+
+function syncTextCacheFont(font) {
+  if (TEXT_CACHE.font !== font) {
+    TEXT_CACHE.font = font;
+    TEXT_CACHE.orb = Object.create(null);
+    TEXT_CACHE.bless = Object.create(null);
+  }
+}
+
+function getOrbWordSprite(item, font, isHit, isSuper, isSsr) {
+  syncTextCacheFont(font);
+  const twoLine = !!(isSsr && item.shortLines && item.shortLines.length === 2);
+  const mode = isHit ? 'h' : isSsr ? 'r' : isSuper ? 's' : 'n';
+  const key = (twoLine ? item.shortLines[0] + '|' + item.shortLines[1] : item.word) + ':' + mode;
+  const cached = TEXT_CACHE.orb[key];
+  if (cached) return cached;
+
+  const logicalW = 148;
+  const logicalH = 104;
+  const c = makeOffscreen(logicalW * TEXT_SPRITE_DPR, logicalH * TEXT_SPRITE_DPR);
+  const g = c.getContext('2d');
+  g.scale(TEXT_SPRITE_DPR, TEXT_SPRITE_DPR);
+  g.translate(logicalW * 0.5, logicalH * 0.5);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+
+  if (twoLine) {
+    const sfs = 32;
+    g.font = '700 ' + sfs + 'px ' + font;
+    g.lineWidth = 5;
+    g.strokeStyle = isHit ? 'rgba(92, 36, 4, 0.85)' : 'rgba(54, 18, 4, 0.90)';
+    g.strokeText(item.shortLines[0], 0, -sfs * 0.56);
+    g.strokeText(item.shortLines[1], 0, sfs * 0.56);
+    g.fillStyle = isHit ? '#4c1e04' : '#fff5ad';
+    g.fillText(item.shortLines[0], 0, -sfs * 0.56);
+    g.fillText(item.shortLines[1], 0, sfs * 0.56);
+  } else {
+    const fs = item.word.length === 1 ? 56 : 45;
+    g.font = '700 ' + fs + 'px ' + font;
+    g.lineWidth = 5;
+    g.strokeStyle = isHit ? 'rgba(92, 36, 4, 0.78)' : 'rgba(6, 8, 22, 0.86)';
+    g.strokeText(item.word, 0, 2);
+    g.fillStyle = isHit ? '#4c1e04' : isSuper ? '#fff6bf' : '#f7f8ff';
+    g.fillText(item.word, 0, 2);
+  }
+
+  const entry = { canvas: c, lw: logicalW, lh: logicalH };
+  TEXT_CACHE.orb[key] = entry;
+  return entry;
+}
+
+function getBlessingSprite(word, font, isSuper) {
+  syncTextCacheFont(font);
+  const key = word + ':' + (isSuper ? 's' : 'n');
+  const cached = TEXT_CACHE.bless[key];
+  if (cached) return cached;
+
+  const baseFs = isSuper ? 84 : 72;
+  const measureC = makeOffscreen(4, 4);
+  const mg = measureC.getContext('2d');
+  mg.font = '700 ' + baseFs + 'px ' + font;
+  const textW = mg.measureText(word).width;
+  const logicalW = Math.max(180, Math.ceil(textW + 52));
+  const logicalH = Math.ceil(baseFs * 1.75);
+
+  const c = makeOffscreen(logicalW * TEXT_SPRITE_DPR, logicalH * TEXT_SPRITE_DPR);
+  const g = c.getContext('2d');
+  g.scale(TEXT_SPRITE_DPR, TEXT_SPRITE_DPR);
+  g.translate(logicalW * 0.5, logicalH * 0.5);
+  g.font = '700 ' + baseFs + 'px ' + font;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  g.lineWidth = 11;
+  g.strokeStyle = '#3b1a04';
+  g.strokeText(word, 0, 0);
+  g.lineWidth = 4.2;
+  g.strokeStyle = isSuper ? '#ffe35c' : '#ff9d2e';
+  g.strokeText(word, 0, 0);
+  g.fillStyle = isSuper ? '#ffffff' : '#fff3ad';
+  g.fillText(word, 0, 0);
+
+  const entry = { canvas: c, lw: logicalW, lh: logicalH };
+  TEXT_CACHE.bless[key] = entry;
+  return entry;
+}
 
 function makeOffscreen(w, h) {
   const c = document.createElement('canvas');
@@ -584,30 +682,13 @@ export function drawWorryOrb(ctx, font, orb, timeSec, opts) {
     }
   }
 
-  // 6. 居中高对比粗体烦恼字（SSR 球支持双行「全年 / 水逆」）
+  // 6. 居中高对比粗体烦恼字（预烘焙 2× 贴图，零每帧 strokeText；SSR 支持双行「全年 / 水逆」）
   ctx.globalAlpha = 1;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  if (isSsr && item.shortLines && item.shortLines.length === 2) {
-    const sfs = Math.round(32 * sizeScale * popScale);
-    ctx.font = '700 ' + sfs + 'px ' + font;
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = isHit ? 'rgba(92, 36, 4, 0.85)' : 'rgba(54, 18, 4, 0.90)';
-    ctx.strokeText(item.shortLines[0], 0, -sfs * 0.56);
-    ctx.strokeText(item.shortLines[1], 0, sfs * 0.56);
-    ctx.fillStyle = isHit ? '#4c1e04' : '#fff5ad';
-    ctx.fillText(item.shortLines[0], 0, -sfs * 0.56);
-    ctx.fillText(item.shortLines[1], 0, sfs * 0.56);
-  } else {
-    const fs = (item.word.length === 1 ? 56 : 45) * sizeScale * popScale;
-    ctx.font = '700 ' + Math.round(fs) + 'px ' + font;
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = isHit ? 'rgba(92, 36, 4, 0.78)' : 'rgba(6, 8, 22, 0.86)';
-    ctx.strokeText(item.word, 0, 2);
-    ctx.fillStyle = isHit ? '#4c1e04' : isSuper ? '#fff6bf' : '#f7f8ff';
-    ctx.fillText(item.word, 0, 2);
-  }
+  const wordSpr = getOrbWordSprite(item, font, isHit, isSuper, isSsr);
+  const textScale = sizeScale * popScale;
+  const dw = wordSpr.lw * textScale;
+  const dh = wordSpr.lh * textScale;
+  ctx.drawImage(wordSpr.canvas, -dw * 0.5, -dh * 0.5, dw, dh);
 
   ctx.restore();
 }
@@ -615,9 +696,10 @@ export function drawWorryOrb(ctx, font, orb, timeSec, opts) {
 export function createFireworksSystem() {
   ensureSprites();
 
-  // 单张离屏火线画布（720×1560，初始化一次全程复用）
-  const trailsCanvas = makeOffscreen(DESIGN_W, DESIGN_H);
+  // 单张半分辨率离屏火线画布（360×780，降 75% 填充/上传像素量，无粒子时自动跳过淡出与叠绘）
+  const trailsCanvas = makeOffscreen(Math.round(DESIGN_W * TRAIL_SCALE), Math.round(DESIGN_H * TRAIL_SCALE));
   const trailsCtx = trailsCanvas.getContext('2d');
+  let trailsFadeFrames = 0;
 
   // 预分配固定长度对象池（原地覆写，硬上限 ≤ 160）
   const particles = new Array(MAX_PARTICLES);
@@ -1018,6 +1100,7 @@ export function createFireworksSystem() {
   function clearTrails() {
     trailsCtx.setTransform(1, 0, 0, 1, 0, 0);
     trailsCtx.clearRect(0, 0, trailsCanvas.width, trailsCanvas.height);
+    trailsFadeFrames = 0;
     for (let i = 0; i < MAX_TRAIL; i++) touchTrail[i].active = false;
   }
 
@@ -1175,67 +1258,93 @@ export function createFireworksSystem() {
   }
 
   function renderSkyEffects(ctx, app) {
-    // 1. 更新离屏火线画布（destination-out 淡出保留透明底）
-    trailsCtx.setTransform(1, 0, 0, 1, 0, 0);
-    trailsCtx.globalCompositeOperation = 'destination-out';
-    trailsCtx.fillStyle = 'rgba(0, 0, 0, 0.19)';
-    trailsCtx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+    // 1. 仅在有活跃粒子/弹头或余辉未散尽时更新半分辨率离屏火线画布
+    let hasTrailDraw = false;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      if (particles[i].active) { hasTrailDraw = true; break; }
+    }
+    if (!hasTrailDraw) {
+      for (let i = 0; i < MAX_SHELLS; i++) {
+        if (shells[i].active) { hasTrailDraw = true; break; }
+      }
+    }
+    if (hasTrailDraw) trailsFadeFrames = 26;
 
-    trailsCtx.globalCompositeOperation = 'source-over';
-    trailsCtx.lineCap = 'round';
+    const drawTrails = trailsFadeFrames > 0;
+    if (drawTrails) {
+      trailsCtx.setTransform(1, 0, 0, 1, 0, 0);
+      trailsCtx.globalCompositeOperation = 'destination-out';
+      trailsCtx.fillStyle = 'rgba(0, 0, 0, 0.19)';
+      trailsCtx.fillRect(0, 0, trailsCanvas.width, trailsCanvas.height);
 
-    for (let k = 0; k < COLOR_KEYS.length; k++) {
-      const ck = COLOR_KEYS[k];
-      let started = false;
-      for (let i = 0; i < MAX_PARTICLES; i++) {
-        const p = particles[i];
-        if (!p.active || p.colorKey !== ck) continue;
-        if (!started) {
-          started = true;
-          trailsCtx.strokeStyle = COLOR_PALETTES[ck].hex;
-          trailsCtx.lineWidth = 4.0;
-          trailsCtx.beginPath();
+      trailsCtx.setTransform(TRAIL_SCALE, 0, 0, TRAIL_SCALE, 0, 0);
+      trailsCtx.globalCompositeOperation = 'source-over';
+      trailsCtx.lineCap = 'round';
+
+      if (hasTrailDraw) {
+        for (let k = 0; k < COLOR_KEYS.length; k++) {
+          const ck = COLOR_KEYS[k];
+          let started = false;
+          for (let i = 0; i < MAX_PARTICLES; i++) {
+            const p = particles[i];
+            if (!p.active || p.colorKey !== ck) continue;
+            if (!started) {
+              started = true;
+              trailsCtx.strokeStyle = COLOR_PALETTES[ck].hex;
+              trailsCtx.lineWidth = 4.0;
+              trailsCtx.beginPath();
+            }
+            trailsCtx.moveTo(p.x, p.y);
+            trailsCtx.lineTo(p.prevX, p.prevY);
+          }
+          if (started) trailsCtx.stroke();
         }
-        trailsCtx.moveTo(p.x, p.y);
-        trailsCtx.lineTo(p.prevX, p.prevY);
-      }
-      if (started) trailsCtx.stroke();
-    }
 
-    // 升空金色亮尾彗星线
-    let hasShell = false;
-    for (let i = 0; i < MAX_SHELLS; i++) {
-      const sh = shells[i];
-      if (!sh.active) continue;
-      if (!hasShell) {
-        hasShell = true;
-        trailsCtx.strokeStyle = '#ffdf88';
-        trailsCtx.lineWidth = 5.4;
-        trailsCtx.beginPath();
+        // 升空金色亮尾彗星线
+        let hasShell = false;
+        for (let i = 0; i < MAX_SHELLS; i++) {
+          const sh = shells[i];
+          if (!sh.active) continue;
+          if (!hasShell) {
+            hasShell = true;
+            trailsCtx.strokeStyle = '#ffdf88';
+            trailsCtx.lineWidth = 5.4;
+            trailsCtx.beginPath();
+          }
+          trailsCtx.moveTo(sh.x, sh.y);
+          trailsCtx.lineTo(sh.px, sh.py);
+        }
+        if (hasShell) trailsCtx.stroke();
+      } else {
+        trailsFadeFrames -= 1;
+        if (trailsFadeFrames === 0) {
+          trailsCtx.setTransform(1, 0, 0, 1, 0, 0);
+          trailsCtx.clearRect(0, 0, trailsCanvas.width, trailsCanvas.height);
+        }
       }
-      trailsCtx.moveTo(sh.x, sh.y);
-      trailsCtx.lineTo(sh.px, sh.py);
     }
-    if (hasShell) trailsCtx.stroke();
 
     // 2. 叠到主画布（带微震屏，绝不影响上方 UI）
-    app.applyDesignTransform(ctx);
-    if (shakeX !== 0 || shakeY !== 0) ctx.translate(shakeX, shakeY);
-
-    if (skyTintR + skyTintG + skyTintB > 3) {
+    if (skyTintR + skyTintG + skyTintB > 8) {
       ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = 0.24;
       ctx.fillStyle = 'rgb(' + (skyTintR | 0) + ',' + (skyTintG | 0) + ',' + (skyTintB | 0) + ')';
-      ctx.fillRect(-2000, -400, DESIGN_W + 4000, DESIGN_H + 800);
+      ctx.fillRect(0, 0, app.canvas.width, app.canvas.height);
       ctx.restore();
     }
+
+    app.applyDesignTransform(ctx);
+    if (shakeX !== 0 || shakeY !== 0) ctx.translate(shakeX, shakeY);
 
     // 3. lighter 叠加离屏火线 + 爆闪 + 冲击波 + 发射闪光 + 闪烁星点 + 仙女棒连续金带
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = 1;
-    ctx.drawImage(trailsCanvas, 0, 0, trailsCanvas.width, trailsCanvas.height, 0, 0, DESIGN_W, DESIGN_H);
+    if (drawTrails) {
+      ctx.drawImage(trailsCanvas, 0, 0, trailsCanvas.width, trailsCanvas.height, 0, 0, DESIGN_W, DESIGN_H);
+    }
 
     // 底部发射口暖金闪光
     for (let i = 0; i < MAX_MUZZLES; i++) {
@@ -1389,19 +1498,10 @@ export function createFireworksSystem() {
       ctx.restore();
 
       ctx.globalAlpha = alpha;
-      const fs = Math.round((b.isSuper ? 84 : 72) * pop);
-      ctx.font = '700 ' + fs + 'px ' + app.font;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 11;
-      ctx.strokeStyle = '#3b1a04';
-      ctx.strokeText(b.word, b.x, y);
-      ctx.lineWidth = 4.2;
-      ctx.strokeStyle = b.isSuper ? '#ffe35c' : '#ff9d2e';
-      ctx.strokeText(b.word, b.x, y);
-      ctx.fillStyle = b.isSuper ? '#ffffff' : '#fff3ad';
-      ctx.fillText(b.word, b.x, y);
+      const bSpr = getBlessingSprite(b.word, app.font, b.isSuper);
+      const dw = bSpr.lw * pop;
+      const dh = bSpr.lh * pop;
+      ctx.drawImage(bSpr.canvas, b.x - dw * 0.5, y - dh * 0.5, dw, dh);
       ctx.restore();
     }
   }

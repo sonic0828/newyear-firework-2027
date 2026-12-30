@@ -1,10 +1,11 @@
 const LOCAL_STORAGE_KEY = 'blast-2026-worries-v2';
+const WEB_DEBOUNCE_MS = 2000;
 
 function isWebStandalone() {
   return typeof tt === 'undefined';
 }
 
-// 同一玩家、同一作品的互动内容实例共用一份云档；独立网页端降级至 localStorage 持久化。
+// 同一玩家、同一作品的互动内容实例共用一份云档；独立网页端降级至 localStorage 持久化（2s 尾防抖 + 退后台/关闭时落盘）。
 export function createCloudProgress(snapshot, restore) {
   const interval = 3000;
   let loaded = false;
@@ -16,10 +17,42 @@ export function createCloudProgress(snapshot, restore) {
   let timer = null;
   let retryDelay = interval;
   let savedText = null;
+  let flushBound = false;
+
+  function flushWebSync() {
+    if (!isWebStandalone() || !loaded || !dirty) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    try {
+      const text = JSON.stringify(snapshot());
+      if (text !== savedText) {
+        window.localStorage.setItem(LOCAL_STORAGE_KEY, text);
+        savedText = text;
+      }
+      dirty = false;
+    } catch (_) {}
+  }
+
+  function bindWebFlushOnce() {
+    if (flushBound || !isWebStandalone() || typeof window === 'undefined') return;
+    flushBound = true;
+    window.addEventListener('pagehide', flushWebSync);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) flushWebSync();
+      });
+    }
+  }
 
   function schedule() {
     if (!loaded || !dirty || saving || timer !== null) return;
-    timer = setTimeout(save, Math.max(0, nextWrite - performance.now()));
+    if (isWebStandalone()) {
+      timer = setTimeout(save, WEB_DEBOUNCE_MS);
+    } else {
+      timer = setTimeout(save, Math.max(0, nextWrite - performance.now()));
+    }
   }
 
   async function save() {
@@ -33,7 +66,6 @@ export function createCloudProgress(snapshot, restore) {
             window.localStorage.setItem(LOCAL_STORAGE_KEY, text);
           } catch (_) {}
           savedText = text;
-          nextWrite = performance.now() + 300;
         } else {
           const result = await dy.saveArchive(text);
           if (!result.ok) throw new Error(result.message);
@@ -55,6 +87,7 @@ export function createCloudProgress(snapshot, restore) {
   }
 
   async function start() {
+    bindWebFlushOnce();
     if (loaded || loading || performance.now() < nextRead) return;
     loading = true;
     try {
@@ -88,8 +121,17 @@ export function createCloudProgress(snapshot, restore) {
 
   function changed() {
     dirty = true;
-    if (loaded) schedule();
-    else void start();
+    if (loaded) {
+      if (isWebStandalone()) {
+        // 连续轰炸时持续重置 2s 尾防抖定时器，避免同步 StorageManager IPC 卡帧
+        if (timer !== null) clearTimeout(timer);
+        timer = setTimeout(save, WEB_DEBOUNCE_MS);
+      } else {
+        schedule();
+      }
+    } else {
+      void start();
+    }
   }
 
   return { start, changed };

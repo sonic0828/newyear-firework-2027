@@ -3,7 +3,7 @@
 //   - 隐藏 SSR「全年水逆」锦鲤彩蛋球（轰炸满 20 个保底或每 7 个 25% 概率出现）
 //   - 评论区小图级战报卡：超大居中百分比 + 微倾复古双框印章 + 分段成分比例条 + TOP 3 彩点胶囊 + 毒舌诊断 + 动态挑衅引导
 
-import { drawGlowFlash, drawRoundRectPath, drawWorryOrb, paintCityBackdrop } from '../core/fireworks.js';
+import { drawGlowFlash, drawRoundRectPath, drawWorryOrb, paintCityBackdrop } from '../core/fireworks.js?v=2';
 import { pickRandomWorry, resolveBattleReport, SSR_ITEM, WORRY_ITEMS, WORRY_MAP } from '../core/worries.js';
 
 const FREE_ORB_COUNT = 6;
@@ -72,7 +72,7 @@ export function createScene() {
 
   function renderBackground(ctx) {
     ensureBgCache();
-    const scaleCap = Math.min(1, 2048 / Math.max(1, app.canvas.width, app.canvas.height));
+    const scaleCap = Math.min(1, 2560 / Math.max(1, app.canvas.width, app.canvas.height));
     const lw = Math.max(1, Math.round(app.canvas.width * scaleCap));
     const lh = Math.max(1, Math.round(app.canvas.height * scaleCap));
     bgCache.resize(lw, lh, 1);

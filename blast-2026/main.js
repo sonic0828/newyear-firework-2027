@@ -4,14 +4,14 @@
 //   - 统一通过 dy.watchSafeArea() 布局、dy.onLifecycleChange() 管切页/前后台、dy.deferFeedReady() 显式首屏就绪
 //   - 自绘详情入口模式（openplay.json: customDetailEntryButton: true）与 dy.enterDetail()
 
-import { createCloudProgress } from './cloud-progress.js';
-import { createAudioManager } from './core/audio.js';
-import { createFireworksSystem } from './core/fireworks.js';
+import { createCloudProgress } from './cloud-progress.js?v=2';
+import { createAudioManager } from './core/audio.js?v=2';
+import { createFireworksSystem } from './core/fireworks.js?v=2';
 import { createGameState } from './core/state.js';
 import { createLayerCache } from './layer-cache.js';
 import { pointerToCanvasUV } from './pointer-coordinates.js';
-import { centeredBand, drawFittedText, isPointInteractive, placeCenteredHitbox, resolveSafeRegions, safeBox } from './safe-layout.js';
-import { createScene as createFeedScene } from './scenes/feed.js';
+import { centeredBand, drawFittedText, isPointInteractive, placeCenteredHitbox, resolveSafeRegions, safeBox } from './safe-layout.js?v=2';
+import { createScene as createFeedScene } from './scenes/feed.js?v=2';
 
 const isWebStandalone = typeof tt === 'undefined';
 const urlScene = (() => {
@@ -47,7 +47,9 @@ document.body.appendChild(canvas);
 const view = { dpr: 0, scale: 1, ox: 0, oy: 0 };
 
 function applyCanvasSize() {
-  const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+  const area = window.innerWidth * window.innerHeight;
+  const maxDpr = area > 900000 ? 1.5 : 2;
+  const nextDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   const nextW = Math.max(1, Math.round(window.innerWidth * nextDpr));
   const nextH = Math.max(1, Math.round(window.innerHeight * nextDpr));
   if (view.dpr === nextDpr && canvas.width === nextW && canvas.height === nextH) return false;
@@ -61,7 +63,7 @@ function applyCanvasSize() {
 }
 
 applyCanvasSize();
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d', { alpha: false });
 let snapshot = null;
 let lastSnapshot = undefined;
 let wanted = 'feed';
@@ -177,7 +179,7 @@ const app = {
 
 // ---------------- 场景按需加载与切换 ----------------
 function loadDetailModule() {
-  return import('./scenes/detail.js');
+  return import('./scenes/detail.js?v=2');
 }
 
 const loaded = { feed: createFeedScene };
@@ -377,6 +379,11 @@ async function loadFont() {
 loadFont().catch(function (err) {
   console.warn('[font] 中文字体预加载失败', err);
 });
+const unlockOnce = function () {
+  audio.unlock();
+};
+window.addEventListener('touchstart', unlockOnce, { once: true, passive: true, capture: true });
+window.addEventListener('mousedown', unlockOnce, { once: true, passive: true, capture: true });
 if (typeof dy.setPreferredFramesPerSecond === 'function') dy.setPreferredFramesPerSecond(60);
 safeAreaSub = dy.watchSafeArea(function (next) {
   snapshot = next;
